@@ -17,7 +17,7 @@ import {
 import { createClient } from '@/lib/supabase'
 import type { PublicCreatorPortfolio, PublicPortfolioSocial, PublicPortfolioVideo } from '@/lib/public-creator-portfolio'
 import { buildCloudflareThumbnailUrl, extractCloudflareMediaId } from '@/lib/cloudflare-media'
-import { inferPortfolioCategory, isCloudflareStreamUrl } from '@/lib/portfolio-media'
+import { PORTFOLIO_CATEGORIES, inferPortfolioCategory, isCloudflareStreamUrl, normalizePortfolioCategory } from '@/lib/portfolio-media'
 
 function formatCompactNumber(value: number) {
   if (!value) return '0'
@@ -434,6 +434,7 @@ export default function InternalPortfolioPage() {
   const [error, setError] = useState('')
   const [portfolio, setPortfolio] = useState<PublicCreatorPortfolio | null>(null)
   const [activeVideo, setActiveVideo] = useState<PublicPortfolioVideo | null>(null)
+  const [activeCategory, setActiveCategory] = useState<(typeof PORTFOLIO_CATEGORIES)[number]>('All')
 
   useEffect(() => {
     let cancelled = false
@@ -520,6 +521,28 @@ export default function InternalPortfolioPage() {
       })
       .slice(0, 3)
   }, [portfolio])
+
+  const categoryCounts = useMemo(() => {
+    if (!portfolio) {
+      return PORTFOLIO_CATEGORIES.reduce<Record<string, number>>((acc, tab) => {
+        acc[tab] = 0
+        return acc
+      }, {})
+    }
+
+    return PORTFOLIO_CATEGORIES.reduce<Record<string, number>>((acc, tab) => {
+      acc[tab] = tab === 'All'
+        ? portfolio.portfolioItems.length
+        : portfolio.portfolioItems.filter((item) => normalizePortfolioCategory(item.category) === tab).length
+      return acc
+    }, {})
+  }, [portfolio])
+
+  const filteredPortfolioItems = useMemo(() => {
+    if (!portfolio) return []
+    if (activeCategory === 'All') return portfolio.portfolioItems
+    return portfolio.portfolioItems.filter((item) => normalizePortfolioCategory(item.category) === activeCategory)
+  }, [activeCategory, portfolio])
 
   if (loading) {
     return (
@@ -706,7 +729,7 @@ export default function InternalPortfolioPage() {
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8b8b84]">Portfolio</p>
               <h2 className="mt-2 text-[clamp(2rem,5vw,3.5rem)] text-[#111111]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.05em' }}>
-                All videos
+                Videos by category
               </h2>
               <p className="mt-2 text-sm text-[#6d6d66]">
                 {portfolio.portfolioItems.length} video{portfolio.portfolioItems.length === 1 ? '' : 's'}
@@ -722,11 +745,37 @@ export default function InternalPortfolioPage() {
           {portfolio.portfolioItems.length === 0 ? (
             <EmptyPortfolioState />
           ) : (
-            <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
-              {portfolio.portfolioItems.map((item) => (
-                <VideoCard key={item.id} item={item} onOpen={() => setActiveVideo(item)} />
-              ))}
-            </div>
+            <>
+              <div className="mb-6 flex flex-wrap gap-2">
+                {PORTFOLIO_CATEGORIES.map((tab) => {
+                  const active = activeCategory === tab
+                  const count = categoryCounts[tab] || 0
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setActiveCategory(tab)}
+                      className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition ${active ? 'border-[#ccff00] bg-[#ccff00] text-[#1c1c1e]' : 'border-[#e8e8e4] bg-white text-[#1c1c1e] hover:border-[#ccff00]'}`}
+                    >
+                      <span>{tab}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${active ? 'bg-[#1c1c1e] text-[#ccff00]' : 'bg-[#f0f0ec] text-[#6b6b6b]'}`}>{count}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {filteredPortfolioItems.length === 0 ? (
+                <div className="rounded-[11px] border border-dashed border-[#dbdbd5] bg-[#fcfcfa] p-6 text-sm text-[#6b6b6b]">
+                  No videos in this category yet.
+                </div>
+              ) : (
+                <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
+                  {filteredPortfolioItems.map((item) => (
+                    <VideoCard key={item.id} item={item} onOpen={() => setActiveVideo(item)} />
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </section>
       </div>

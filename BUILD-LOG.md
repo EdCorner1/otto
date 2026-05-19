@@ -389,3 +389,16 @@
 ### Validation
 - TypeScript: pass (`pnpm exec tsc --noEmit`)
 - Build: pass (`pnpm run build`)
+
+## 2026-05-19
+### Portfolio tabs/categories parity: internal creator portfolio page
+- Added category tabs + counts to the internal creator portfolio page (`/portfolio`) so creators can review their work by bucket, matching onboarding/profile-edit/public category behavior.
+- Added filtered portfolio rendering with category-empty states (`No videos in this category yet.`) while preserving existing all-videos behavior under the **All** tab.
+- Updated portfolio section framing from a flat “All videos” list to category-first scanning for better creator-side QA before sharing public profiles.
+
+### Production push status
+- Changes validated locally and prepared on `main` for Git-based production deploy.
+
+### Validation
+- TypeScript: pass (`pnpm exec tsc --noEmit`)
+- Build: pass (`pnpm run build`)
