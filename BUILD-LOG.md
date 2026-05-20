@@ -402,3 +402,19 @@
 ### Validation
 - TypeScript: pass (`pnpm exec tsc --noEmit`)
 - Build: pass (`pnpm run build`)
+
+## 2026-05-20
+### Public creator profile preview parity in discovery flows
+- Updated creator cards on `/explore` so the image click, creator name click, and **View profile** CTA now open the public creator handle route (`/${handle}`) when a handle exists, instead of defaulting to the internal `/creators/[id]` page.
+- Kept a safe fallback to `/creators/[id]` only when a creator has no handle yet, so discovery remains resilient for incomplete profiles.
+
+### Portfolio tabs/categories parity on brand-side creator detail
+- Updated `/explore/[id]` to pull explicit `portfolio_items.category` from the API query and drive tabs/counts from normalized stored categories.
+- This aligns brand-side explore detail tab behavior with onboarding, profile edit, internal portfolio, and public profile category logic, avoiding caption-keyword-only classification drift.
+
+### Production push status
+- Changes validated locally and pushed to `main` for Git-based production deploy.
+
+### Validation
+- TypeScript: pass (`pnpm exec tsc --noEmit`)
+- Build: pass (`pnpm run build`)

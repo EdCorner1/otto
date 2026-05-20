@@ -69,10 +69,11 @@ function useDebouncedValue(value: string, delay = 300) {
 
 function CreatorCard({ creator, role }: { creator: CreatorCardItem; role: Role }) {
   const trimmedHandle = creator.handle?.replace(/^@+/, '')
+  const publicProfileHref = trimmedHandle ? `/${trimmedHandle.toLowerCase()}` : `/creators/${creator.id}`
 
   return (
     <article className="group overflow-hidden rounded-3xl border border-[#e8e8e4] bg-white shadow-sm transition-all hover:-translate-y-1 hover:shadow-xl hover:shadow-black/[0.06]">
-      <Link href={`/creators/${creator.id}`} className="block">
+      <Link href={publicProfileHref} className="block">
         <div className="relative aspect-[4/3] bg-[#efefe9]">
           {creator.topPortfolioThumbnail ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -110,7 +111,7 @@ function CreatorCard({ creator, role }: { creator: CreatorCardItem; role: Role }
           )}
 
           <div className="min-w-0 flex-1">
-            <Link href={`/creators/${creator.id}`} className="block">
+            <Link href={publicProfileHref} className="block">
               <h3 className="truncate text-base font-semibold text-[#1c1c1e]">{creator.name}</h3>
             </Link>
             <p className="truncate text-xs text-[#7a7a75]">@{trimmedHandle || 'creator'}</p>
@@ -132,7 +133,7 @@ function CreatorCard({ creator, role }: { creator: CreatorCardItem; role: Role }
         </div>
 
         <div className="flex items-center gap-2">
-          <Link href={`/creators/${creator.id}`} className="btn-ghost flex-1 justify-center border border-[#e8e8e4] text-xs">
+          <Link href={publicProfileHref} className="btn-ghost flex-1 justify-center border border-[#e8e8e4] text-xs">
             View profile
           </Link>
           {role === 'brand' ? (

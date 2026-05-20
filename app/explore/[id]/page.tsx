@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase'
 import VideoThumbnail from '@/components/VideoThumbnail'
 import { ArrowRight, Calendar, Clapperboard, ExternalLink, MapPin, Play, PoundSterling, Search } from 'lucide-react'
-import { buildYouTubeEmbedUrl, detectPortfolioPlatform, inferPortfolioThumbnail, isDirectVideoUrl } from '@/lib/portfolio-media'
+import { buildYouTubeEmbedUrl, detectPortfolioPlatform, inferPortfolioThumbnail, isDirectVideoUrl, normalizePortfolioCategory, PORTFOLIO_CATEGORIES } from '@/lib/portfolio-media'
 
 type Social = { id: string; creator_id: string; platform: string; url: string }
 type PortfolioItem = {
@@ -17,6 +17,7 @@ type PortfolioItem = {
   thumbnail_url: string | null
   caption: string | null
   platform: string | null
+  category?: string | null
   views_count: number
   sort_order: number
   created_at: string
@@ -47,7 +48,7 @@ type CreatorFull = Creator & {
   portfolio_items: PortfolioItem[]
 }
 
-const PORTFOLIO_TABS = ['All', 'Tech & Apps', 'AI', 'Travel', 'Health & Fitness'] as const
+const PORTFOLIO_TABS = PORTFOLIO_CATEGORIES
 
 const socialLabels: Record<string, string> = {
   tiktok: 'TikTok',
@@ -83,11 +84,7 @@ function formatPlatform(platform?: string | null) {
 }
 
 function classifyPortfolioItem(item: PortfolioItem) {
-  const source = `${item.caption || ''} ${item.platform || ''}`.toLowerCase()
-  if (/\bai\b|chatgpt|claude|openai|automation|llm|prompt/.test(source)) return 'AI'
-  if (/travel|hotel|flight|airbnb|trip|destination/.test(source)) return 'Travel'
-  if (/health|fitness|gym|wellness|supplement|workout/.test(source)) return 'Health & Fitness'
-  return 'Tech & Apps'
+  return normalizePortfolioCategory(item.category)
 }
 
 function PortfolioCard({ item }: { item: PortfolioItem }) {
@@ -190,7 +187,7 @@ export default function CreatorProfilePage() {
           *,
           creator_socials(*),
           creator_tags(*),
-          portfolio_items(*)
+          portfolio_items(id, creator_id, type, url, thumbnail_url, caption, platform, category, views_count, sort_order, created_at)
         `)
         .eq('id', creatorId)
         .single()
