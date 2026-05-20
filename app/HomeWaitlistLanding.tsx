@@ -587,16 +587,19 @@ export default function HomeWaitlistLanding() {
             </a>
           </div>
 
-          <div className="overflow-hidden py-2">
-            <div className="video-ticker-track flex gap-5">
-              {[...FEATURED_INTRO_VIDEOS, ...FEATURED_INTRO_VIDEOS].map((video, index) => (
+          <div className="relative py-2">
+            <div className="pointer-events-none absolute inset-y-2 left-0 w-10 bg-gradient-to-r from-[#fafaf9] to-transparent" />
+            <div className="pointer-events-none absolute inset-y-2 right-0 w-10 bg-gradient-to-l from-[#fafaf9] to-transparent" />
+
+            <div className="flex gap-5 overflow-x-auto px-1 pb-2 scroll-smooth snap-x snap-mandatory [scrollbar-width:thin]">
+              {FEATURED_INTRO_VIDEOS.map((video) => (
                 <a
-                  key={`${video.id}-${index}`}
+                  key={video.id}
                   href={video.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="group block w-[250px] shrink-0 overflow-hidden rounded-2xl border border-[#ecece8] bg-white shadow-[0_14px_32px_rgba(28,28,30,0.08)] transition hover:-translate-y-0.5 hover:shadow-[0_18px_34px_rgba(28,28,30,0.12)]"
-                  aria-label="Play video"
+                  className="group block w-[250px] shrink-0 snap-start overflow-hidden rounded-2xl border border-[#ecece8] bg-white shadow-[0_14px_32px_rgba(28,28,30,0.08)] transition hover:-translate-y-0.5 hover:shadow-[0_18px_34px_rgba(28,28,30,0.12)]"
+                  aria-label={`Play video: ${video.title}`}
                 >
                   <div className="relative aspect-[9/16]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -891,21 +894,6 @@ export default function HomeWaitlistLanding() {
         )}
       </main>
 
-      <style jsx global>{`
-        .video-ticker-track {
-          width: max-content;
-          animation: videoTicker 42s linear infinite;
-        }
-
-        .video-ticker-track:hover {
-          animation-play-state: paused;
-        }
-
-        @keyframes videoTicker {
-          0% { transform: translateX(0); }
-          100% { transform: translateX(-50%); }
-        }
-      `}</style>
     </div>
   )
 }
