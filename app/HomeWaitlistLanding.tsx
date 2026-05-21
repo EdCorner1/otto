@@ -879,10 +879,10 @@ export default function HomeWaitlistLanding() {
           <div className="rounded-[34px] border border-[#d7f28f] bg-[#ccff00] px-6 py-10 text-center shadow-[0_18px_45px_rgba(204,255,0,0.35)] sm:px-10">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#3f5200]">Creator access</p>
             <h2 className="mt-3 text-[clamp(2.2rem,5vw,4rem)] leading-[0.92] text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.05em' }}>
-              Build a profile you&apos;re proud to share, then let better deals come to you.
+              Build a profile that earns trust fast, then spend more time creating.
             </h2>
             <p className="mx-auto mt-4 max-w-2xl text-sm leading-6 text-[#3f5200] md:text-base">
-              Join early access to get matched faster, present your work clearly, and run collaborations in one cleaner workflow.
+              Join early access to get better matches, clearer briefs, and less admin between concept and payment.
             </p>
             <a href="#waitlist-form" className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#1c1c1e] px-8 py-4 text-base font-semibold text-white transition hover:bg-black">
               Join early access
