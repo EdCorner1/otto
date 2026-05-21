@@ -128,7 +128,7 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
     const { data, error } = await admin
       .from('creators')
-      .select('id, user_id, display_name, bio, avatar_url, booking_url, creator_socials(platform, url), creator_tags(tag), portfolio_items(id, url, type, platform, caption, thumbnail_url, created_at, sort_order)')
+      .select('id, user_id, display_name, bio, avatar_url, booking_url, creator_socials(platform, url), creator_tags(tag), portfolio_items(id, url, type, platform, caption, category, thumbnail_url, created_at, sort_order)')
       .eq('id', id)
       .single()
 
@@ -145,6 +145,7 @@ export async function GET(_request: NextRequest, context: RouteContext) {
       type: string
       platform: string | null
       caption: string | null
+      category: string | null
       thumbnail_url: string | null
       created_at: string
       sort_order: number | null

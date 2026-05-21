@@ -5,7 +5,17 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { Camera, Clock3, ExternalLink, Globe, Link2, Music4, Play, Search, Sparkles, Star } from 'lucide-react'
 import { createClient } from '@/lib/supabase'
-import { buildYouTubeEmbedUrl, detectPortfolioPlatform, inferPortfolioThumbnail, isCloudflareStreamUrl, isDirectVideoUrl, isRealPortfolioVideoUrl } from '@/lib/portfolio-media'
+import {
+  buildYouTubeEmbedUrl,
+  detectPortfolioPlatform,
+  inferPortfolioCategory,
+  inferPortfolioThumbnail,
+  isCloudflareStreamUrl,
+  isDirectVideoUrl,
+  isRealPortfolioVideoUrl,
+  normalizePortfolioCategory,
+  PORTFOLIO_CATEGORIES,
+} from '@/lib/portfolio-media'
 import { extractCloudflareMediaId } from '@/lib/cloudflare-media'
 
 type CreatorProfileResponse = {
@@ -26,6 +36,7 @@ type CreatorProfileResponse = {
     type: string
     platform: string | null
     caption: string | null
+    category?: string | null
     thumbnail_url: string | null
   }>
 }
@@ -133,6 +144,32 @@ export default function CreatorPublicProfilePage() {
   const creatorFirstName = useMemo(() => (profile ? getFirstName(profile.fullName) : 'this creator'), [profile])
   const profileReadiness = viablePortfolioItems.length >= 6 ? 'Strong' : viablePortfolioItems.length >= 3 ? 'Review-ready' : 'In progress'
   const responseTimeLabel = formatResponseTimeFromPortfolioCount(viablePortfolioItems.length)
+  const [activeCategory, setActiveCategory] = useState<(typeof PORTFOLIO_CATEGORIES)[number]>('All')
+
+  const categoryCounts = useMemo(() => {
+    return PORTFOLIO_CATEGORIES.reduce<Record<string, number>>((acc, category) => {
+      if (category === 'All') {
+        acc[category] = viablePortfolioItems.length
+      } else {
+        acc[category] = viablePortfolioItems.filter((item) => {
+          const platform = detectPortfolioPlatform(item.url, item.platform)
+          const normalized = normalizePortfolioCategory(item.category || inferPortfolioCategory({ caption: item.caption || '', platform }))
+          return normalized === category
+        }).length
+      }
+      return acc
+    }, {})
+  }, [viablePortfolioItems])
+
+  const filteredPortfolioItems = useMemo(() => {
+    if (activeCategory === 'All') return viablePortfolioItems
+
+    return viablePortfolioItems.filter((item) => {
+      const platform = detectPortfolioPlatform(item.url, item.platform)
+      const normalized = normalizePortfolioCategory(item.category || inferPortfolioCategory({ caption: item.caption || '', platform }))
+      return normalized === activeCategory
+    })
+  }, [activeCategory, viablePortfolioItems])
 
   if (loading) {
     return (
@@ -301,59 +338,86 @@ export default function CreatorPublicProfilePage() {
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 lg:gap-5">
-              {viablePortfolioItems.map((item) => {
-                const platform = detectPortfolioPlatform(item.url, item.platform)
-                const thumbnail = deriveThumbnail(item)
-                const youtubeEmbedUrl = buildYouTubeEmbedUrl(item.url)
-                const cloudflareId = isCloudflareStreamUrl(item.url) ? extractCloudflareMediaId(item.url) : null
-                const cloudflareIframeUrl = cloudflareId ? `https://${process.env.NEXT_PUBLIC_CLOUDFLARE_STREAM_SUBDOMAIN || 'customer-hl0vh4j6c5g7f8bb'}.cloudflarestream.com/${cloudflareId}/iframe` : ''
-                const directVideo = isDirectVideoUrl(item.url) && !cloudflareIframeUrl
+            <>
+              <div className="mb-5 flex flex-wrap gap-2">
+                {PORTFOLIO_CATEGORIES.map((category) => {
+                  const active = activeCategory === category
+                  const count = categoryCounts[category] || 0
 
-                return (
-                  <div
-                    key={item.id}
-                    className="overflow-hidden rounded-2xl border border-[#e8e8e4] bg-white shadow-sm transition-transform hover:-translate-y-1"
-                  >
-                    <div className="relative aspect-[9/16] bg-[#1c1c1e]">
-                      {cloudflareIframeUrl ? (
-                        <iframe
-                          src={cloudflareIframeUrl}
-                          title={item.caption || 'Cloudflare portfolio sample'}
-                          className="h-full w-full"
-                          allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"
-                          allowFullScreen
-                        />
-                      ) : directVideo ? (
-                        <video src={item.url} controls className="h-full w-full object-cover" />
-                      ) : youtubeEmbedUrl ? (
-                        <iframe
-                          src={youtubeEmbedUrl}
-                          title={item.caption || 'YouTube portfolio sample'}
-                          className="h-full w-full"
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                          allowFullScreen
-                        />
-                      ) : thumbnail ? (
-                        <a href={item.url} target="_blank" rel="noopener noreferrer" className="block h-full w-full">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={thumbnail} alt={item.caption || 'Portfolio sample'} className="w-full h-full object-cover" />
-                        </a>
-                      ) : (
-                        <a href={item.url} target="_blank" rel="noopener noreferrer" className="w-full h-full flex flex-col items-center justify-center gap-2 text-white/70 text-sm"><Play className="h-6 w-6" /><span>Video sample</span></a>
-                      )}
-                      <div className="absolute top-3 left-3 rounded-full bg-black/60 text-white text-[11px] px-2.5 py-1 inline-flex items-center gap-1.5">
-                        <PlatformIcon platform={platform} />
-                        <span>{platformLabel(platform)}</span>
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      onClick={() => setActiveCategory(category)}
+                      className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition ${active ? 'border-[#ccff00] bg-[#ccff00] text-[#1c1c1e]' : 'border-[#e8e8e4] bg-white text-[#1c1c1e] hover:border-[#ccff00]'}`}
+                    >
+                      <span>{category}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${active ? 'bg-[#1c1c1e] text-[#ccff00]' : 'bg-[#f0f0ec] text-[#6b6b6b]'}`}>{count}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {filteredPortfolioItems.length === 0 ? (
+                <div className="rounded-[11px] border border-dashed border-[#dbdbd5] bg-[#fcfcfa] p-6 text-sm text-[#6b6b6b]">
+                  No videos in this category yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 lg:gap-5">
+                  {filteredPortfolioItems.map((item) => {
+                    const platform = detectPortfolioPlatform(item.url, item.platform)
+                    const thumbnail = deriveThumbnail(item)
+                    const youtubeEmbedUrl = buildYouTubeEmbedUrl(item.url)
+                    const cloudflareId = isCloudflareStreamUrl(item.url) ? extractCloudflareMediaId(item.url) : null
+                    const cloudflareIframeUrl = cloudflareId ? `https://${process.env.NEXT_PUBLIC_CLOUDFLARE_STREAM_SUBDOMAIN || 'customer-hl0vh4j6c5g7f8bb'}.cloudflarestream.com/${cloudflareId}/iframe` : ''
+                    const directVideo = isDirectVideoUrl(item.url) && !cloudflareIframeUrl
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="overflow-hidden rounded-2xl border border-[#e8e8e4] bg-white shadow-sm transition-transform hover:-translate-y-1"
+                      >
+                        <div className="relative aspect-[9/16] bg-[#1c1c1e]">
+                          {cloudflareIframeUrl ? (
+                            <iframe
+                              src={cloudflareIframeUrl}
+                              title={item.caption || 'Cloudflare portfolio sample'}
+                              className="h-full w-full"
+                              allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"
+                              allowFullScreen
+                            />
+                          ) : directVideo ? (
+                            <video src={item.url} controls className="h-full w-full object-cover" />
+                          ) : youtubeEmbedUrl ? (
+                            <iframe
+                              src={youtubeEmbedUrl}
+                              title={item.caption || 'YouTube portfolio sample'}
+                              className="h-full w-full"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                              allowFullScreen
+                            />
+                          ) : thumbnail ? (
+                            <a href={item.url} target="_blank" rel="noopener noreferrer" className="block h-full w-full">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={thumbnail} alt={item.caption || 'Portfolio sample'} className="w-full h-full object-cover" />
+                            </a>
+                          ) : (
+                            <a href={item.url} target="_blank" rel="noopener noreferrer" className="w-full h-full flex flex-col items-center justify-center gap-2 text-white/70 text-sm"><Play className="h-6 w-6" /><span>Video sample</span></a>
+                          )}
+                          <div className="absolute top-3 left-3 rounded-full bg-black/60 text-white text-[11px] px-2.5 py-1 inline-flex items-center gap-1.5">
+                            <PlatformIcon platform={platform} />
+                            <span>{platformLabel(platform)}</span>
+                          </div>
+                        </div>
+                        <div className="p-3">
+                          <p className="text-sm text-[#363535] line-clamp-2">{item.caption || 'Untitled sample'}</p>
+                        </div>
                       </div>
-                    </div>
-                    <div className="p-3">
-                      <p className="text-sm text-[#363535] line-clamp-2">{item.caption || 'Untitled sample'}</p>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+                    )
+                  })}
+                </div>
+              )}
+            </>
           )}
         </section>
       </div>

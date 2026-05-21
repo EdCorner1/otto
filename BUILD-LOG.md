@@ -418,3 +418,13 @@
 ### Validation
 - TypeScript: pass (`pnpm exec tsc --noEmit`)
 - Build: pass (`pnpm run build`)
+
+## 2026-05-21
+### Portfolio tabs/categories parity on `/creators/[id]`
+- Added category tabs + per-category counts to the `/creators/[id]` creator detail view so portfolio scanning behavior now matches onboarding, `/portfolio`, `/explore/[id]`, and public handle pages.
+- Added empty-state handling for category filters (`No videos in this category yet.`) while preserving full-list behavior under **All**.
+- Updated the `/api/creators/[id]` select payload to include `portfolio_items.category`, so the page now uses persisted categories directly instead of relying only on inferred classification.
+
+### Validation
+- TypeScript: pass (`pnpm exec tsc --noEmit`)
+- Build: pass (`pnpm run build`)
