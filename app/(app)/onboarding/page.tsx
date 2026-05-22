@@ -500,6 +500,11 @@ export default function OnboardingPage() {
           return
         }
 
+        if (response.status === 409) {
+          setHandleStatus('taken')
+          return
+        }
+
         if (!response.ok) {
           setHandleStatus('idle')
           return
@@ -1044,7 +1049,7 @@ export default function OnboardingPage() {
                                 : handleStatus === 'available'
                                   ? 'Handle is available.'
                                   : handleStatus === 'taken'
-                                    ? 'Handle is taken or invalid. Try another one.'
+                                    ? 'Handle is taken, reserved, or invalid. Try another one.'
                                     : ''}
                             </p>
                           ) : null}

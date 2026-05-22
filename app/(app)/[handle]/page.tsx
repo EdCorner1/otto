@@ -2,36 +2,10 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import PortfolioPageClient from './PortfolioPageClient'
 import { getPublicCreatorPortfolioByHandle } from '@/lib/public-creator-portfolio'
-
-const RESERVED_HANDLES = new Set([
-  'dashboard',
-  'messages',
-  'notifications',
-  'profile',
-  'jobs',
-  'live-campaigns',
-  'search',
-  'settings',
-  'explore',
-  'creators',
-  'brands',
-  'blog',
-  'resources',
-  'platform',
-  'login',
-  'signup',
-  'onboarding',
-  'ops',
-  'ed',
-  'auth',
-  'api',
-])
+import { isReservedHandle, normalizeHandleInput } from '@/lib/reserved-handles'
 
 type RouteContext = { params: Promise<{ handle: string }> }
 
-function normalizeHandle(value: string) {
-  return value.trim().replace(/^@+/, '').toLowerCase()
-}
 
 function buildCanonicalUrl(handle: string) {
   const base = process.env.NEXT_PUBLIC_APP_URL || 'https://ottougc.com'
@@ -42,9 +16,9 @@ function buildCanonicalUrl(handle: string) {
 
 export async function generateMetadata({ params }: RouteContext): Promise<Metadata> {
   const { handle } = await params
-  const normalizedHandle = normalizeHandle(handle)
+  const normalizedHandle = normalizeHandleInput(handle)
 
-  if (!normalizedHandle || RESERVED_HANDLES.has(normalizedHandle)) {
+  if (!normalizedHandle || isReservedHandle(normalizedHandle)) {
     return {}
   }
 
@@ -83,9 +57,9 @@ export async function generateMetadata({ params }: RouteContext): Promise<Metada
 
 export default async function PublicCreatorPortfolioPage({ params }: RouteContext) {
   const { handle } = await params
-  const normalizedHandle = normalizeHandle(handle)
+  const normalizedHandle = normalizeHandleInput(handle)
 
-  if (!normalizedHandle || RESERVED_HANDLES.has(normalizedHandle)) {
+  if (!normalizedHandle || isReservedHandle(normalizedHandle)) {
     notFound()
   }
 

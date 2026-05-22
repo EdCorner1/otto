@@ -428,3 +428,20 @@
 ### Validation
 - TypeScript: pass (`pnpm exec tsc --noEmit`)
 - Build: pass (`pnpm run build`)
+
+## 2026-05-22
+### Creator onboarding hardening: reserved handle protection + availability API alignment
+- Added shared reserved-handle utilities (`lib/reserved-handles.ts`) and wired them into public profile routing so reserved app paths cannot be treated as creator handles.
+- Updated `GET /api/creators/handle/[handle]` to be purpose-built for onboarding availability checks:
+  - `404` returns `{ available: true }`
+  - `200` returns `{ available: false, userId }` when handle is already claimed
+  - `409` for reserved handles
+  - `400` for invalid handle input
+- Kept onboarding step-2 live handle validation fast and consistent with backend behavior, including clearer invalid/taken messaging for reserved handles.
+
+### Production push status
+- Changes committed on `main` and pushed for Git-based production deployment.
+
+### Validation
+- TypeScript: pass (`pnpm exec tsc --noEmit`)
+- Build: pass (`pnpm run build`)
