@@ -470,6 +470,8 @@ export default function OnboardingPage() {
   const creatorPreviewName = `${draft.firstName} ${draft.lastName}`.trim() || 'Your name'
 
   useEffect(() => {
+    const requestSeq = ++handleCheckSeqRef.current
+
     if (role !== 'creator') {
       setHandleStatus('idle')
       return
@@ -486,14 +488,14 @@ export default function OnboardingPage() {
       return
     }
 
-    const requestSeq = ++handleCheckSeqRef.current
     setHandleStatus('checking')
+    let cancelled = false
 
     const timer = window.setTimeout(async () => {
       try {
         const response = await fetch(`/api/creators/handle/${encodeURIComponent(handle)}`, { cache: 'no-store' })
 
-        if (requestSeq !== handleCheckSeqRef.current) return
+        if (cancelled || requestSeq !== handleCheckSeqRef.current) return
 
         if (response.status === 404) {
           setHandleStatus('available')
@@ -513,12 +515,13 @@ export default function OnboardingPage() {
         const payload = (await response.json()) as { userId?: string }
         setHandleStatus(payload?.userId && payload.userId === userId ? 'available' : 'taken')
       } catch {
-        if (requestSeq !== handleCheckSeqRef.current) return
+        if (cancelled || requestSeq !== handleCheckSeqRef.current) return
         setHandleStatus('idle')
       }
     }, 350)
 
     return () => {
+      cancelled = true
       window.clearTimeout(timer)
     }
   }, [normalizedHandle, role, userId])

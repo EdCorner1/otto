@@ -445,3 +445,16 @@
 ### Validation
 - TypeScript: pass (`pnpm exec tsc --noEmit`)
 - Build: pass (`pnpm run build`)
+
+## 2026-05-23
+### Creator onboarding reliability: stable live handle checks
+- Hardened creator step-2 handle availability checks so only the latest typed handle can update the availability state.
+- Prevented stale delayed responses from earlier handle checks from overriding the current input result while creators type quickly.
+- Keeps the Next button behavior aligned with the visible handle status for a smoother onboarding flow.
+
+### Production push status
+- Changes committed on `main` and pushed for Git-based production deployment.
+
+### Validation
+- TypeScript: pass (`pnpm exec tsc --noEmit`)
+- Build: pass (`pnpm run build`)
