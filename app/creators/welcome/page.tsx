@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Search } from 'lucide-react'
+import { Search, ArrowLeft, ArrowRight } from 'lucide-react'
 
 const QUESTIONS = [
   { id: 'full_name', question: 'What should we call you?', type: 'text', placeholder: 'Your full name' },
@@ -176,9 +176,15 @@ export default function CreatorWelcomePage() {
 
           <div className="mt-6 flex items-center justify-between text-sm">
             {step > 0 ? (
-              <button onClick={() => setStep((prev) => prev - 1)} className="text-[#6b6b6b] hover:text-[#1c1c1e]">← Back</button>
+              <button onClick={() => setStep((prev) => prev - 1)} className="inline-flex items-center gap-1.5 text-[#6b6b6b] hover:text-[#1c1c1e]">
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                Back
+              </button>
             ) : <span />}
-            <button onClick={() => next(value)} className="text-[#6b6b6b] hover:text-[#1c1c1e]">Skip →</button>
+            <button onClick={() => next(value)} className="inline-flex items-center gap-1.5 text-[#6b6b6b] hover:text-[#1c1c1e]">
+              Skip
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
 
           <style jsx>{`
