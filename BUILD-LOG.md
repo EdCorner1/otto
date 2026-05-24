@@ -458,3 +458,16 @@
 ### Validation
 - TypeScript: pass (`pnpm exec tsc --noEmit`)
 - Build: pass (`pnpm run build`)
+
+## 2026-05-24
+### Portfolio tabs/categories parity: internal `/portfolio` now uses saved categories
+- Fixed the internal creator portfolio page to read and honor persisted `portfolio_items.category` values instead of re-inferring every category from caption/platform.
+- Updated both the direct creator query and owner-API fallback typing to include `category`, so tab counts and filtered video sets in `/portfolio` stay aligned with onboarding, profile edit, explore detail, and public profile views.
+- This removes category drift for creator-side QA and keeps “Videos by category” behavior consistent across the product.
+
+### Production push status
+- Changes prepared on `main` for Git-based production deployment.
+
+### Validation
+- TypeScript: pass (`pnpm exec tsc --noEmit`)
+- Build: pass (`pnpm run build`)

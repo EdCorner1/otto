@@ -90,6 +90,7 @@ function buildPortfolioFromCreator(row: {
     id: string
     url: string | null
     platform: string | null
+    category: string | null
     caption: string | null
     thumbnail_url: string | null
     created_at: string
@@ -133,7 +134,7 @@ function buildPortfolioFromCreator(row: {
         url,
         title: item.caption?.trim() || 'Untitled',
         platform,
-        category: inferPortfolioCategory({ caption: item.caption, platform }),
+        category: inferPortfolioCategory({ caption: item.caption, platform, category: item.category }),
         kind: isYoutube ? 'youtube' : isCloudflare ? 'cloudflare' : isMux ? 'mux' : 'direct',
         youtubeId: youtubeId || undefined,
         playbackId: isMux ? url : undefined,
@@ -451,7 +452,7 @@ export default function InternalPortfolioPage() {
 
         const { data: creatorRow, error: creatorError } = await supabase
           .from('creators')
-          .select('id, user_id, display_name, bio, avatar_url, availability, creator_tags(tag), creator_socials(platform, url), portfolio_items(id, url, platform, caption, thumbnail_url, created_at, sort_order)')
+          .select('id, user_id, display_name, bio, avatar_url, availability, creator_tags(tag), creator_socials(platform, url), portfolio_items(id, url, platform, category, caption, thumbnail_url, created_at, sort_order)')
           .eq('user_id', user.id)
           .maybeSingle()
 
@@ -478,6 +479,7 @@ export default function InternalPortfolioPage() {
                   id: string
                   url: string
                   platform: string | null
+                  category: string | null
                   caption: string | null
                   thumbnail_url: string | null
                   created_at: string
