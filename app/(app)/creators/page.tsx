@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, useMemo } from 'react'
-import { Search } from 'lucide-react'
+import { ArrowRight, ExternalLink, Search } from 'lucide-react'
 import { createClient } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -270,14 +270,21 @@ function CreatorCard({ creator, currentUserId }: { creator: Creator; currentUser
         {/* Actions */}
         <div className="flex items-center gap-2 mt-2">
           {isOwn ? (
-            <Link href="/profile/edit" className="btn-ghost text-xs py-1.5 px-3">Edit profile →</Link>
+            <Link href="/profile/edit" className="btn-ghost text-xs py-1.5 px-3 inline-flex items-center gap-1.5">
+              Edit profile
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           ) : (
             <>
-              <Link href={`/creators/${creator.id}`} className="btn-ghost text-xs py-1.5 px-3">View →</Link>
+              <Link href={`/creators/${creator.id}`} className="btn-ghost text-xs py-1.5 px-3 inline-flex items-center gap-1.5">
+                View profile
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
               {socials.slice(0, 2).map(s => (
                 <a key={s.platform} href={s.url} target="_blank" rel="noopener noreferrer"
-                  className="text-xs py-1.5 px-2 bg-[#f0f0ec] rounded-full text-[#6b6b6b] hover:text-[#363535] transition-colors capitalize">
+                  className="text-xs py-1.5 px-2 bg-[#f0f0ec] rounded-full text-[#6b6b6b] hover:text-[#363535] transition-colors capitalize inline-flex items-center gap-1">
                   {s.platform}
+                  <ExternalLink className="h-3 w-3" />
                 </a>
               ))}
             </>
