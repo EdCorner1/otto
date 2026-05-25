@@ -19,8 +19,6 @@ type RoadmapCard = {
   downvotes: number
 }
 
-type RoadmapReactionCounts = Record<string, { up: number; down: number }>
-
 const AVATARS = [
   'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=96&q=80',
   'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=96&q=80',
@@ -35,88 +33,27 @@ const accentScript = Caveat({
 })
 
 const FEATURED_INTRO_VIDEOS = [
-  {
-    id: 'v1',
-    title: 'How I shot 3 app ads in one afternoon',
-    thumbnail: 'https://img.youtube.com/vi/Fit2YLf3rS0/hqdefault.jpg',
-    url: 'https://www.youtube.com/watch?v=Fit2YLf3rS0',
-    creator: 'Maya R.',
-    niche: 'AI Tools',
-  },
-  {
-    id: 'v2',
-    title: 'A direct-response hook that kept watch time high',
-    thumbnail: 'https://img.youtube.com/vi/i8oyR0lMFzE/hqdefault.jpg',
-    url: 'https://www.youtube.com/watch?v=i8oyR0lMFzE',
-    creator: 'Jordan K.',
-    niche: 'SaaS',
-  },
-  {
-    id: 'v3',
-    title: 'Before/after edit style for a mobile app launch',
-    thumbnail: 'https://img.youtube.com/vi/_tvedFUQmSM/hqdefault.jpg',
-    url: 'https://www.youtube.com/watch?v=_tvedFUQmSM',
-    creator: 'Nina C.',
-    niche: 'Productivity',
-  },
-  {
-    id: 'v4',
-    title: 'Voiceover structure that improved click-through',
-    thumbnail: 'https://img.youtube.com/vi/9w-zDHGobWI/hqdefault.jpg',
-    url: 'https://www.youtube.com/watch?v=9w-zDHGobWI',
-    creator: 'Sam T.',
-    niche: 'Tech',
-  },
-  {
-    id: 'v5',
-    title: 'How to film a clean desk demo with natural light',
-    thumbnail: 'https://img.youtube.com/vi/ECrA05A1gHc/hqdefault.jpg',
-    url: 'https://www.youtube.com/watch?v=ECrA05A1gHc',
-    creator: 'Avery L.',
-    niche: 'Creator Gear',
-  },
-  {
-    id: 'v6',
-    title: 'Short-form pacing for app explainers',
-    thumbnail: 'https://img.youtube.com/vi/NsLKQTh-Bqo/hqdefault.jpg',
-    url: 'https://www.youtube.com/shorts/NsLKQTh-Bqo',
-    creator: 'Eli W.',
-    niche: 'App Tutorials',
-  },
-  {
-    id: 'v7',
-    title: 'Script format for paid social UGC',
-    thumbnail: 'https://img.youtube.com/vi/F-X4SLhorvw/hqdefault.jpg',
-    url: 'https://www.youtube.com/watch?v=F-X4SLhorvw',
-    creator: 'Reese D.',
-    niche: 'Paid Social',
-  },
-  {
-    id: 'v8',
-    title: 'A simple visual framework for product storytelling',
-    thumbnail: 'https://img.youtube.com/vi/pEMbqEKXG3Y/hqdefault.jpg',
-    url: 'https://www.youtube.com/shorts/pEMbqEKXG3Y',
-    creator: 'Kai M.',
-    niche: 'Storytelling',
-  },
+  { id: 'v1', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/Fit2YLf3rS0/hqdefault.jpg' },
+  { id: 'v2', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/i8oyR0lMFzE/hqdefault.jpg' },
+  { id: 'v3', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/_tvedFUQmSM/hqdefault.jpg' },
+  { id: 'v4', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/9w-zDHGobWI/hqdefault.jpg' },
+  { id: 'v5', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/ECrA05A1gHc/hqdefault.jpg' },
+  { id: 'v6', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/NsLKQTh-Bqo/hqdefault.jpg' },
+  { id: 'v7', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/F-X4SLhorvw/hqdefault.jpg' },
+  { id: 'v8', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/pEMbqEKXG3Y/hqdefault.jpg' },
 ] as const
 
 const COPY: Record<Role, { headline: string; subheadline: string; button: string }> = {
   creator: {
-    headline: 'Get paid creating tech content for brands you already love',
-    subheadline: 'Get discovered, pitch less, and manage deals in one clean workflow.',
+    headline: 'Get paid to make tech content for your favourite brands',
+    subheadline: 'The platform that matches you with brands you actually want to work with.',
     button: 'Get early access',
   },
   brand: {
-    headline: 'Find creators who can explain your product like real users',
-    subheadline: 'Source, brief, review, and approve content in one place.',
+    headline: 'Get human content that connects with your audience',
+    subheadline: 'UGC that sounds like a friend recommended you, not an ad.',
     button: 'Get early access',
   },
-}
-
-const HERO_BENEFITS: Record<Role, string[]> = {
-  creator: ['Matched tech campaigns', 'Clearer briefs', 'Fewer back-and-forth emails'],
-  brand: ['Vetted creator applications', 'Faster approvals', 'Centralized campaign tracking'],
 }
 
 const ROADMAP_CARDS: RoadmapCard[] = [
@@ -254,42 +191,10 @@ export default function HomeWaitlistLanding() {
   const [ideaSubmitted, setIdeaSubmitted] = useState(false)
   const [ideaSubmitting, setIdeaSubmitting] = useState(false)
   const [ideaError, setIdeaError] = useState<string | null>(null)
-  const [reactionCounts, setReactionCounts] = useState<RoadmapReactionCounts>(() =>
-    ROADMAP_CARDS.reduce<RoadmapReactionCounts>((acc, card) => {
-      acc[card.id] = { up: card.upvotes, down: card.downvotes }
-      return acc
-    }, {})
-  )
 
   const content = useMemo(() => COPY[role], [role])
 
   useEffect(() => {
-    const loadReactionCounts = async () => {
-      try {
-        const response = await fetch('/api/feedback/roadmap-reactions?page=home-roadmap', { cache: 'no-store' })
-        const data = await response.json().catch(() => null) as { counts?: RoadmapReactionCounts } | null
-
-        if (!response.ok || !data?.counts) return
-
-        setReactionCounts((current) => {
-          const next: RoadmapReactionCounts = { ...current }
-          for (const card of ROADMAP_CARDS) {
-            const incoming = data.counts?.[card.id]
-            if (!incoming) continue
-            next[card.id] = {
-              up: Number.isFinite(incoming.up) ? incoming.up : card.upvotes,
-              down: Number.isFinite(incoming.down) ? incoming.down : card.downvotes,
-            }
-          }
-          return next
-        })
-      } catch {
-        // Keep default static counts if fetch fails.
-      }
-    }
-
-    void loadReactionCounts()
-
     const observers: IntersectionObserver[] = []
 
     ROADMAP_CARDS.forEach((card) => {
@@ -359,54 +264,24 @@ export default function HomeWaitlistLanding() {
     }
   }
 
-  async function setVote(cardId: string, value: Vote) {
-    const previousVote = votes[cardId] ?? null
-    const resolvedVote: Vote = previousVote === value ? null : value
-
+  function setVote(cardId: string, value: Vote) {
     setVotes((current) => ({
       ...current,
-      [cardId]: resolvedVote,
+      [cardId]: current[cardId] === value ? null : value,
     }))
-
-    setReactionCounts((current) => {
-      const currentCounts = current[cardId] || { up: 0, down: 0 }
-      const next = { ...current, [cardId]: { ...currentCounts } }
-
-      if (previousVote === 'up') {
-        next[cardId].up = Math.max(0, next[cardId].up - 1)
-      } else if (previousVote === 'down') {
-        next[cardId].down = Math.max(0, next[cardId].down - 1)
-      }
-
-      if (resolvedVote === 'up') {
-        next[cardId].up += 1
-      } else if (resolvedVote === 'down') {
-        next[cardId].down += 1
-      }
-
-      return next
-    })
-
-    try {
-      await fetch('/api/feedback/roadmap-reactions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cardId,
-          vote: resolvedVote || 'none',
-          role,
-          email: typeof window !== 'undefined' ? window.localStorage.getItem('otto_waitlist_email') || null : null,
-          page: 'home-roadmap',
-        }),
-      })
-    } catch {
-      // Keep UI responsive even if reaction logging fails.
-    }
   }
 
   function getVoteCount(card: RoadmapCard, kind: 'up' | 'down') {
-    const counts = reactionCounts[card.id] || { up: card.upvotes, down: card.downvotes }
-    return kind === 'up' ? counts.up : counts.down
+    const currentVote = votes[card.id] ?? null
+    const base = kind === 'up' ? card.upvotes : card.downvotes
+
+    if (kind === 'up') {
+      if (currentVote === 'up') return base + 1
+      return base
+    }
+
+    if (currentVote === 'down') return base + 1
+    return base
   }
 
   async function handleIdeaSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -529,18 +404,6 @@ export default function HomeWaitlistLanding() {
               {content.subheadline}
             </p>
 
-            <div className="mx-auto mt-6 flex w-full max-w-2xl flex-wrap items-center justify-center gap-2.5">
-              {HERO_BENEFITS[role].map((benefit) => (
-                <span
-                  key={benefit}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#e6e6df] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#54544f] shadow-sm"
-                >
-                  <BadgeCheck className="h-3.5 w-3.5 text-[#6b8d12]" />
-                  {benefit}
-                </span>
-              ))}
-            </div>
-
             <form
               id="waitlist-form"
               onSubmit={handleSubmit}
@@ -571,7 +434,7 @@ export default function HomeWaitlistLanding() {
               <p className="mt-3 text-sm text-[#8a8a86] text-center">No spam. Just launch updates and first access.</p>
             )}
             {submitted && (
-              <p className="mt-3 text-sm text-[#5f5f5b] text-center">Thanks, you&apos;re on the list.</p>
+              <p className="mt-3 text-sm text-[#5f5f5b] text-center">Nice — you’re on the list.</p>
             )}
           </div>
         </section>
@@ -587,154 +450,24 @@ export default function HomeWaitlistLanding() {
             </a>
           </div>
 
-          <div className="relative py-2">
-            <div className="pointer-events-none absolute inset-y-2 left-0 w-10 bg-gradient-to-r from-[#fafaf9] to-transparent" />
-            <div className="pointer-events-none absolute inset-y-2 right-0 w-10 bg-gradient-to-l from-[#fafaf9] to-transparent" />
-
-            <div className="flex gap-5 overflow-x-auto px-1 pb-2 scroll-smooth snap-x snap-mandatory [scrollbar-width:thin]">
-              {FEATURED_INTRO_VIDEOS.map((video) => (
-                <a
-                  key={video.id}
-                  href={video.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group block w-[250px] shrink-0 snap-start overflow-hidden rounded-2xl border border-[#ecece8] bg-white shadow-[0_14px_32px_rgba(28,28,30,0.08)] transition hover:-translate-y-0.5 hover:shadow-[0_18px_34px_rgba(28,28,30,0.12)]"
-                  aria-label={`Play video: ${video.title}`}
-                >
+          <div className="overflow-hidden py-2">
+            <div className="video-ticker-track flex gap-5">
+              {[...FEATURED_INTRO_VIDEOS, ...FEATURED_INTRO_VIDEOS].map((video, index) => (
+                <article key={`${video.id}-${index}`} className="w-[250px] shrink-0 overflow-hidden rounded-2xl border border-[#ecece8] bg-white shadow-[0_14px_32px_rgba(28,28,30,0.08)]">
                   <div className="relative aspect-[9/16]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={video.thumbnail} alt={`${video.title} thumbnail`} className="h-full w-full object-cover" loading="lazy" />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
                     <span className="absolute inset-0 flex items-center justify-center">
-                      <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-[#1c1c1e] shadow-md transition group-hover:scale-105">
+                      <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-[#1c1c1e] shadow-md">
                         <Play className="h-4 w-4 fill-current" />
                       </span>
                     </span>
                   </div>
-                  <div className="p-3">
-                    <p className="line-clamp-2 text-[13px] font-medium leading-5 text-[#1c1c1e]">{video.title}</p>
-                    <p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#7b7b75]">
-                      {video.creator} · {video.niche}
-                    </p>
-                  </div>
-                </a>
+                  <div className="p-1" />
+                </article>
               ))}
             </div>
-          </div>
-        </section>
-
-        <section className="mx-auto max-w-6xl px-6 pb-16 md:px-10">
-          <div className="mb-6 flex items-end justify-between gap-3 flex-wrap">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8a8a86]">Product roadmap</p>
-              <h2 className="mt-2 text-[clamp(2rem,4.8vw,3.6rem)] leading-[0.94] text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.045em' }}>
-                What we&apos;re building next
-              </h2>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-[#6b6b6b] md:text-base">
-                We&apos;re shipping the essentials first: stronger onboarding, cleaner creator portfolios, and smoother brand workflows.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            {ROADMAP_CARDS.map((card, index) => {
-              const status = statusConfig(card.status)
-              const StatusIcon = status.icon
-              const vote = votes[card.id] ?? null
-              const isVisible = visibleCards[card.id]
-
-              return (
-                <article
-                  key={card.id}
-                  id={`roadmap-card-${card.id}`}
-                  className={`rounded-[24px] border border-[#e8e8e4] bg-white p-5 shadow-[0_10px_28px_rgba(28,28,30,0.05)] transition duration-500 ${
-                    isVisible ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0'
-                  }`}
-                  style={{ transitionDelay: `${index * 35}ms` }}
-                >
-                  <div className="mb-4 flex items-center justify-between gap-2">
-                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${status.className}`}>
-                      <StatusIcon className="h-3.5 w-3.5" />
-                      {card.status}
-                    </span>
-                    <span className="rounded-full bg-[#f4f4ef] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6b6b6b]">
-                      {card.tag}
-                    </span>
-                  </div>
-
-                  <h3 className="text-2xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-                    {card.title}
-                  </h3>
-                  <p className="mt-3 text-sm leading-6 text-[#5f5f58]">{card.body}</p>
-
-                  <div className="mt-5 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setVote(card.id, 'up')}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${vote === 'up' ? 'border-[#ccff00] bg-[#f4ffcf] text-[#355400]' : 'border-[#e4e4dd] bg-[#fafaf8] text-[#5f5f58] hover:border-[#ccff00]'}`}
-                      aria-label={`Vote up for ${card.title}`}
-                    >
-                      <ThumbsUp className="h-3.5 w-3.5" />
-                      Useful
-                      <span className="text-[11px] opacity-80">{getVoteCount(card, 'up')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVote(card.id, 'down')}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${vote === 'down' ? 'border-[#ffd8d8] bg-[#fff3f3] text-[#8d3838]' : 'border-[#e4e4dd] bg-[#fafaf8] text-[#5f5f58] hover:border-[#ffd8d8]'}`}
-                      aria-label={`Vote down for ${card.title}`}
-                    >
-                      <ThumbsDown className="h-3.5 w-3.5" />
-                      Not now
-                      <span className="text-[11px] opacity-80">{getVoteCount(card, 'down')}</span>
-                    </button>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
-
-          <div className="mt-8 rounded-[26px] border border-[#e8e8e4] bg-white p-6 shadow-[0_10px_30px_rgba(28,28,30,0.05)] sm:p-7">
-            <div className="flex items-start gap-3">
-              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f4ffcf] text-[#3f6a00]">
-                <MessageSquare className="h-5 w-5" />
-              </span>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#8a8a86]">What do you want to see?</p>
-                <h3 className="mt-1 text-[clamp(1.5rem,3.2vw,2.2rem)] leading-[0.95] text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-                  Share your product idea
-                </h3>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-[#6b6b6b]">Tell us what would make Otto more useful for your workflow.</p>
-              </div>
-            </div>
-
-            {ideaSubmitted ? (
-              <div className="mt-5 rounded-2xl border border-[#d6efaa] bg-[#f4ffdf] px-4 py-3 text-sm font-medium text-[#355400]">
-                Thanks, your idea has been added.
-              </div>
-            ) : (
-              <form onSubmit={handleIdeaSubmit} className="mt-5 space-y-3">
-                <textarea
-                  value={idea}
-                  onChange={(e) => setIdea(e.target.value)}
-                  rows={4}
-                  placeholder="Example: a faster way to shortlist creators by niche, budget, and style"
-                  className="w-full rounded-2xl border border-[#e8e8e4] bg-[#fafaf8] px-4 py-3 text-sm text-[#1c1c1e] outline-none transition focus:border-[#ccff00]"
-                />
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <p className="text-xs text-[#8a8a86]">Keep it specific. What problem should Otto solve next?</p>
-                  <button
-                    type="submit"
-                    disabled={ideaSubmitting || idea.trim().length < 6}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#1c1c1e] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-black disabled:opacity-50"
-                  >
-                    {ideaSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                    {ideaSubmitting ? 'Sending…' : 'Submit idea'}
-                  </button>
-                </div>
-                {ideaError && <p className="text-sm text-[#d14343]">{ideaError}</p>}
-              </form>
-            )}
           </div>
         </section>
 
@@ -746,7 +479,8 @@ export default function HomeWaitlistLanding() {
               Creating content that{' '}
               <span className={`${accentScript.className} inline-block text-[#ccff00] text-[1.08em] align-baseline`}>gets</span>{' '}
               <span className={`${accentScript.className} inline-block text-[#ccff00] text-[1.08em] align-baseline`}>clicks</span>{' '}
-              is hard when the workflow is broken
+              <span className={`${accentScript.className} inline-block text-[#ccff00] text-[1.08em] align-baseline`}>isn&apos;t that</span>{' '}
+              easy
             </h2>
             <p className="mt-4 text-sm leading-6 text-[#6b6b6b] md:text-xl md:leading-8">
               Most creators and brand teams don&apos;t struggle because they&apos;re not trying hard enough. They struggle because the process is messy.
@@ -768,7 +502,7 @@ export default function HomeWaitlistLanding() {
                 </div>
               </div>
               <h3 className="mt-5 text-3xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-                Built for tech, AI, and app creators
+UGC specifically for Tech, AI and Apps
               </h3>
             </article>
 
@@ -789,7 +523,7 @@ export default function HomeWaitlistLanding() {
                 </div>
               </div>
               <h3 className="mt-5 text-3xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-                Better creator-brand matches with less pitching
+Creator and brand matching, no need to pitch
               </h3>
             </article>
 
@@ -807,7 +541,7 @@ export default function HomeWaitlistLanding() {
                 </div>
               </div>
               <h3 className="mt-5 text-3xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-                Build content ideas faster with script support in your dashboard
+Get viral scripts in your dashboard so you never run out of ideas
               </h3>
             </article>
           </div>
@@ -883,13 +617,13 @@ export default function HomeWaitlistLanding() {
           <div className="rounded-[34px] border border-[#d7f28f] bg-[#ccff00] px-6 py-10 text-center shadow-[0_18px_45px_rgba(204,255,0,0.35)] sm:px-10">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#3f5200]">Creator access</p>
             <h2 className="mt-3 text-[clamp(2.2rem,5vw,4rem)] leading-[0.92] text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.05em' }}>
-              Build a profile that earns trust fast, then spend more time creating.
+              Stop waiting. Start getting paid for content that brands actually want.
             </h2>
             <p className="mx-auto mt-4 max-w-2xl text-sm leading-6 text-[#3f5200] md:text-base">
-              Join early access to get better matches, clearer briefs, and less admin between concept and payment.
+              If you&apos;re serious about turning your content into real income, join the waitlist and get in early.
             </p>
             <a href="#waitlist-form" className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#1c1c1e] px-8 py-4 text-base font-semibold text-white transition hover:bg-black">
-              Join early access
+              I want this
               <ChevronRight className="h-5 w-5" />
             </a>
           </div>
@@ -898,6 +632,21 @@ export default function HomeWaitlistLanding() {
         )}
       </main>
 
+      <style jsx global>{`
+        .video-ticker-track {
+          width: max-content;
+          animation: videoTicker 42s linear infinite;
+        }
+
+        .video-ticker-track:hover {
+          animation-play-state: paused;
+        }
+
+        @keyframes videoTicker {
+          0% { transform: translateX(0); }
+          100% { transform: translateX(-50%); }
+        }
+      `}</style>
     </div>
   )
 }
