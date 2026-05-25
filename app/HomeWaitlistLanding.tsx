@@ -115,7 +115,7 @@ const COPY: Record<Role, { headline: string; subheadline: string; button: string
 }
 
 const HERO_BENEFITS: Record<Role, string[]> = {
-  creator: ['Matched tech campaigns', 'Clearer briefs', 'Fewer inbox back-and-forths'],
+  creator: ['Matched tech campaigns', 'Clearer briefs', 'Fewer back-and-forth emails'],
   brand: ['Vetted creator applications', 'Faster approvals', 'Centralized campaign tracking'],
 }
 
@@ -571,7 +571,7 @@ export default function HomeWaitlistLanding() {
               <p className="mt-3 text-sm text-[#8a8a86] text-center">No spam. Just launch updates and first access.</p>
             )}
             {submitted && (
-              <p className="mt-3 text-sm text-[#5f5f5b] text-center">Nice — you’re on the list.</p>
+              <p className="mt-3 text-sm text-[#5f5f5b] text-center">Thanks, you&apos;re on the list.</p>
             )}
           </div>
         </section>
@@ -672,17 +672,21 @@ export default function HomeWaitlistLanding() {
                       type="button"
                       onClick={() => setVote(card.id, 'up')}
                       className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${vote === 'up' ? 'border-[#ccff00] bg-[#f4ffcf] text-[#355400]' : 'border-[#e4e4dd] bg-[#fafaf8] text-[#5f5f58] hover:border-[#ccff00]'}`}
+                      aria-label={`Vote up for ${card.title}`}
                     >
                       <ThumbsUp className="h-3.5 w-3.5" />
-                      {getVoteCount(card, 'up')}
+                      Useful
+                      <span className="text-[11px] opacity-80">{getVoteCount(card, 'up')}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setVote(card.id, 'down')}
                       className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${vote === 'down' ? 'border-[#ffd8d8] bg-[#fff3f3] text-[#8d3838]' : 'border-[#e4e4dd] bg-[#fafaf8] text-[#5f5f58] hover:border-[#ffd8d8]'}`}
+                      aria-label={`Vote down for ${card.title}`}
                     >
                       <ThumbsDown className="h-3.5 w-3.5" />
-                      {getVoteCount(card, 'down')}
+                      Not now
+                      <span className="text-[11px] opacity-80">{getVoteCount(card, 'down')}</span>
                     </button>
                   </div>
                 </article>
@@ -706,7 +710,7 @@ export default function HomeWaitlistLanding() {
 
             {ideaSubmitted ? (
               <div className="mt-5 rounded-2xl border border-[#d6efaa] bg-[#f4ffdf] px-4 py-3 text-sm font-medium text-[#355400]">
-                Thanks — your idea has been added.
+                Thanks, your idea has been added.
               </div>
             ) : (
               <form onSubmit={handleIdeaSubmit} className="mt-5 space-y-3">
@@ -718,7 +722,7 @@ export default function HomeWaitlistLanding() {
                   className="w-full rounded-2xl border border-[#e8e8e4] bg-[#fafaf8] px-4 py-3 text-sm text-[#1c1c1e] outline-none transition focus:border-[#ccff00]"
                 />
                 <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <p className="text-xs text-[#8a8a86]">Keep it specific — what problem should Otto solve next?</p>
+                  <p className="text-xs text-[#8a8a86]">Keep it specific. What problem should Otto solve next?</p>
                   <button
                     type="submit"
                     disabled={ideaSubmitting || idea.trim().length < 6}
