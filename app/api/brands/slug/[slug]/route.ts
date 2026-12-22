@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getPublicBrandBySlug } from '@/lib/public-brand-portfolio'
 
+export const runtime = 'nodejs'
+
 type RouteContext = {
   params: Promise<{ slug: string }>
 }
 
-export async function GET(
-  _request: NextRequest,
-  context: RouteContext,
-) {
+export async function GET(_request: NextRequest, context: RouteContext) {
   try {
     const { slug } = await context.params
 

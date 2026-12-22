@@ -1,226 +1,188 @@
-'use client'
-
-import { useEffect, useState } from 'react'
+import type { Metadata } from 'next'
 import Link from 'next/link'
-import { Globe, ExternalLink, Briefcase } from 'lucide-react'
-import type { PublicBrand } from '@/lib/public-brand-portfolio'
+import { ArrowLeft, ArrowRight, Briefcase, ExternalLink, Globe } from 'lucide-react'
+import { Avatar, Badge, Button, Card, EmptyState } from '@/components/ui'
+import { getPublicBrandBySlug } from '@/lib/public-brand-portfolio'
 
 type RouteContext = { params: Promise<{ slug: string }> }
 
-export default function PublicBrandPage({ params }: RouteContext) {
-  const [slug, setSlug] = useState<string>('')
-  const [brand, setBrand] = useState<PublicBrand | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [notFound, setNotFound] = useState(false)
+export async function generateMetadata({ params }: RouteContext): Promise<Metadata> {
+  const { slug } = await params
+  const brand = await getPublicBrandBySlug(slug)
 
-  useEffect(() => {
-    params.then((p) => setSlug(p.slug))
-  }, [params])
-
-  useEffect(() => {
-    if (!slug) return
-
-    const load = async () => {
-      try {
-        const res = await fetch(`/api/brands/slug/${slug}`, { cache: 'no-store' })
-        if (!res.ok) {
-          if (res.status === 404) setNotFound(true)
-          setLoading(false)
-          return
-        }
-        setBrand(await res.json())
-      } catch {
-        setNotFound(true)
-      }
-      setLoading(false)
+  if (!brand) {
+    return {
+      title: 'Brand not found | Otto',
+      robots: { index: false, follow: false },
     }
+  }
 
-    load()
-  }, [slug])
+  return {
+    title: `${brand.company_name} — Brand Profile | Otto`,
+    description: (brand.bio || `Explore open UGC briefs from ${brand.company_name} on Otto.`).slice(
+      0,
+      160
+    ),
+  }
+}
 
-  if (loading || !slug) {
+export default async function PublicBrandPage({ params }: RouteContext) {
+  const { slug } = await params
+  const brand = await getPublicBrandBySlug(slug)
+
+  if (!brand) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#fafaf9]">
-        <div className="w-8 h-8 border-4 border-[#ccff00] border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-screen bg-canvas flex items-center justify-center px-6 py-16">
+        <div className="w-full max-w-md">
+          <EmptyState
+            icon={<Briefcase className="h-6 w-6 text-ink" />}
+            title="Brand not found"
+            description="This brand page doesn't exist or isn't public yet."
+            action={
+              <Link href="/">
+                <Button variant="primary" leftIcon={<ArrowLeft className="h-4 w-4" />}>
+                  Back to Otto
+                </Button>
+              </Link>
+            }
+          />
+        </div>
       </div>
     )
   }
-
-  if (notFound) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#fafaf9] gap-4 px-6">
-        <div className="w-16 h-16 rounded-full bg-[#f0f0ec] flex items-center justify-center">
-          <Briefcase className="w-8 h-8 text-[#6b6b6b]" />
-        </div>
-        <div className="text-center">
-          <h1 style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: '24px', letterSpacing: '-0.5px', color: '#363535' }}>
-            Brand not found
-          </h1>
-          <p className="text-[#6b6b6b] mt-2 text-sm">This brand page doesn&apos;t exist or isn&apos;t public yet.</p>
-        </div>
-        <Link href="/" className="mt-2 text-sm font-medium text-[#1c1c1e] hover:text-[#6b6b6b] transition-colors">
-          ← Back to Otto
-        </Link>
-      </div>
-    )
-  }
-
-  if (!brand) return null
 
   return (
-    <div className="min-h-screen bg-[#fafaf9]">
-      {/* Header */}
-      <header className="bg-white border-b border-[#ecece8]">
-        <div className="max-w-5xl mx-auto px-6 py-5 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2">
-            <span style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: '20px', letterSpacing: '-1px', color: '#363535' }}>
-              Otto
-            </span>
-            <span className="w-2 h-2 rounded-full bg-[#ccff00]" />
+    <div className="min-h-screen bg-canvas text-ink">
+      <header className="sticky top-0 z-30 border-b border-border bg-surface/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-6">
+          <Link href="/" className="inline-flex items-center gap-2">
+            <span className="font-display text-xl font-bold tracking-tight text-ink">Otto</span>
+            <span className="h-2 w-2 rounded-full bg-accent" />
           </Link>
-          <div className="flex items-center gap-3">
-            {brand.website && (
-              <a
-                href={brand.website}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm text-[#6b6b6b] hover:text-[#1c1c1e] transition-colors"
-              >
-                <Globe className="w-4 h-4" />
-                Website
+
+          <div className="flex items-center gap-2.5">
+            {brand.website ? (
+              <a href={brand.website} target="_blank" rel="noopener noreferrer">
+                <Button variant="ghost" size="sm" leftIcon={<Globe className="h-4 w-4" />}>
+                  Website
+                </Button>
               </a>
-            )}
-            <Link
-              href="/brands"
-              className="text-sm font-medium text-[#6b6b6b] hover:text-[#1c1c1e] transition-colors"
-            >
-              All brands
+            ) : null}
+            <Link href="/brands">
+              <Button variant="outline" size="sm">
+                All brands
+              </Button>
             </Link>
           </div>
         </div>
       </header>
 
-      {/* Brand Hero */}
-      <main className="max-w-5xl mx-auto px-6 py-12">
-        <div className="flex items-start gap-6">
-          {/* Logo */}
-          <div className="w-24 h-24 rounded-2xl bg-white border border-[#ecece8] flex items-center justify-center overflow-hidden flex-shrink-0">
-            {brand.logo_url ? (
-              <img src={brand.logo_url} alt={brand.company_name} className="w-full h-full object-cover" />
-            ) : (
-              <span style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: '32px', letterSpacing: '-1px', color: '#363535' }}>
-                {brand.company_name.charAt(0)}
-              </span>
-            )}
-          </div>
+      <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
+        <Card padding="lg">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+            <Avatar src={brand.logo_url} name={brand.company_name} size="xl" className="h-20 w-20" />
 
-          {/* Info */}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-start justify-between gap-4 flex-wrap">
-              <div>
-                <h1 style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: '32px', letterSpacing: '-0.5px', color: '#363535', lineHeight: 1.1 }}>
-                  {brand.company_name}
-                </h1>
-                {brand.industry && (
-                  <span className="inline-block mt-2 px-3 py-1 rounded-full bg-[#f0f0ec] text-xs font-medium text-[#6b6b6b]">
-                    {brand.industry}
-                  </span>
-                )}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h1 className="font-display text-3xl font-bold tracking-tight text-ink sm:text-4xl">
+                    {brand.company_name}
+                  </h1>
+                  {brand.industry ? (
+                    <div className="mt-2">
+                      <Badge variant="accent" size="sm">
+                        {brand.industry}
+                      </Badge>
+                    </div>
+                  ) : null}
+                </div>
+
+                {brand.website ? (
+                  <a href={brand.website} target="_blank" rel="noopener noreferrer">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      rightIcon={<ExternalLink className="h-3.5 w-3.5" />}
+                    >
+                      Visit site
+                    </Button>
+                  </a>
+                ) : null}
               </div>
-              {brand.website && (
-                <a
-                  href={brand.website}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#ecece8] text-sm font-medium text-[#363535] hover:bg-[#f7f7f5] transition-colors"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  Visit site
-                </a>
-              )}
+
+              {brand.bio ? (
+                <p className="mt-4 max-w-2xl text-sm leading-relaxed text-muted">{brand.bio}</p>
+              ) : null}
             </div>
-
-            {brand.bio && (
-              <p className="mt-4 text-[#6b6b6b] text-sm leading-relaxed max-w-2xl">
-                {brand.bio}
-              </p>
-            )}
           </div>
-        </div>
+        </Card>
 
-        {/* Active briefs */}
-        {brand.activeJobs.length > 0 && (
-          <div className="mt-12">
-            <h2 style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: '20px', letterSpacing: '-0.3px', color: '#363535' }}>
-              Open briefs
-            </h2>
-            <p className="text-sm text-[#6b6b6b] mt-1">
-              {brand.activeJobs.length} active campaign{brand.activeJobs.length !== 1 ? 's' : ''}
-            </p>
+        <section className="mt-10">
+          <div className="mb-5 flex items-end justify-between gap-3">
+            <div>
+              <p className="section-label">Open briefs</p>
+              <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink">
+                Active campaigns
+              </h2>
+            </div>
+            <Badge variant={brand.activeJobs.length > 0 ? 'accent' : 'outline'} size="sm">
+              {brand.activeJobs.length} open
+            </Badge>
+          </div>
 
-            <div className="mt-6 space-y-4">
+          {brand.activeJobs.length === 0 ? (
+            <EmptyState
+              icon={<Briefcase className="h-6 w-6 text-ink" />}
+              title="No active campaigns right now"
+              description="Check back soon or browse creators and other open briefs on Otto."
+              action={
+                <Link href="/explore">
+                  <Button variant="primary" rightIcon={<ArrowRight className="h-4 w-4" />}>
+                    Explore creators
+                  </Button>
+                </Link>
+              }
+            />
+          ) : (
+            <div className="space-y-4">
               {brand.activeJobs.map((job) => (
-                <div
-                  key={job.id}
-                  className="bg-white rounded-2xl border border-[#ecece8] p-6 hover:border-[#d0d0cc] transition-colors"
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1 min-w-0">
-                      <h3 style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 600, fontSize: '16px', color: '#363535' }}>
-                        {job.title}
-                      </h3>
-                      {job.description && (
-                        <p className="mt-2 text-sm text-[#6b6b6b] line-clamp-2">
-                          {job.description}
-                        </p>
-                      )}
-                      <div className="mt-4 flex items-center gap-4 flex-wrap">
-                        {job.platforms.length > 0 && (
-                          <div className="flex items-center gap-2">
-                            {job.platforms.map((p) => (
-                              <span
-                                key={p}
-                                className="px-2.5 py-1 rounded-full bg-[#f0f0ec] text-xs font-medium text-[#363535]"
-                              >
-                                {p}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {job.budget_min > 0 && job.budget_max > 0 && (
-                          <span className="text-sm font-medium text-[#363535]">
+                <Card key={job.id} hoverable padding="md">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-display text-lg font-semibold text-ink">{job.title}</h3>
+                      {job.description ? (
+                        <p className="mt-1.5 line-clamp-2 text-sm text-muted">{job.description}</p>
+                      ) : null}
+
+                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                        {job.platforms.map((platform) => (
+                          <Badge key={platform} variant="default" size="sm">
+                            {platform}
+                          </Badge>
+                        ))}
+                        {job.budget_min > 0 && job.budget_max > 0 ? (
+                          <Badge variant="accent" size="sm">
                             ${job.budget_min.toLocaleString()} – ${job.budget_max.toLocaleString()}
-                          </span>
-                        )}
+                          </Badge>
+                        ) : null}
                       </div>
                     </div>
-                    <Link
-                      href={`/jobs/${job.id}/apply`}
-                      className="flex-shrink-0 inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#111111] text-white text-sm font-semibold rounded-xl hover:bg-black transition-colors"
-                    >
-                      Apply
+
+                    <Link href={`/jobs/${job.id}/apply`} className="shrink-0">
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        rightIcon={<ArrowRight className="h-4 w-4" />}
+                      >
+                        Apply
+                      </Button>
                     </Link>
                   </div>
-                </div>
+                </Card>
               ))}
             </div>
-          </div>
-        )}
-
-        {brand.activeJobs.length === 0 && (
-          <div className="mt-12 py-12 text-center">
-            <div className="w-12 h-12 rounded-full bg-[#f0f0ec] flex items-center justify-center mx-auto mb-4">
-              <Briefcase className="w-6 h-6 text-[#6b6b6b]" />
-            </div>
-            <p className="text-[#6b6b6b] text-sm">No active campaigns right now.</p>
-            <Link
-              href="/creators"
-              className="mt-3 inline-block text-sm font-medium text-[#363535] hover:text-[#6b6b6b] transition-colors"
-            >
-              Browse creators instead →
-            </Link>
-          </div>
-        )}
+          )}
+        </section>
       </main>
     </div>
   )

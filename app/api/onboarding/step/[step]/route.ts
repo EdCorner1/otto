@@ -1,12 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { and, asc, eq, ilike, inArray, ne } from 'drizzle-orm'
 import {
+  brands,
+  creatorFunFacts,
+  creatorRateCards,
+  creatorTags,
+  creators,
+  db,
+  portfolioItems as portfolioItemsTable,
+  user as userTable,
+} from '@/db'
+import { requireUser, UnauthorizedError, type SessionUser } from '@/lib/session'
+import { isReservedHandle, normalizeHandleInput } from '@/lib/reserved-handles'
+import {
+  MAX_PORTFOLIO_VIDEOS,
+  MIN_PORTFOLIO_VIDEOS,
   detectPortfolioPlatform,
   inferPortfolioCategory,
   inferPortfolioThumbnail,
   inferPortfolioType,
   isRealPortfolioVideoUrl,
-  MIN_PORTFOLIO_VIDEOS,
   normalizePortfolioCategory,
 } from '@/lib/portfolio-media'
 
@@ -15,20 +28,7 @@ export const runtime = 'nodejs'
 const TOTAL_STEPS = 5
 
 type Role = 'creator' | 'brand'
-
 type RouteContext = { params: Promise<{ step: string }> }
-
-type AuthUser = {
-  id: string
-  email?: string | null
-  user_metadata?: Record<string, unknown> | null
-}
-
-function getEnv(name: string) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
 
 function clampStep(value: number) {
   if (!Number.isFinite(value)) return 1
@@ -52,284 +52,218 @@ function normalizeTag(value: string) {
 function splitName(fullName: string) {
   const clean = cleanText(fullName)
   if (!clean) return { firstName: '', lastName: '' }
-
   const [firstName, ...rest] = clean.split(' ')
   return { firstName: firstName || '', lastName: rest.join(' ') }
 }
 
-function fallbackDisplayName(user: AuthUser) {
-  const metadata = user.user_metadata || {}
-  const metadataName = cleanText(metadata.full_name || metadata.name || metadata.display_name)
-  if (metadataName) return metadataName
-  const emailPrefix = cleanText((user.email || '').split('@')[0] || '')
+function fallbackDisplayName(sessionUser: SessionUser) {
+  const name = cleanText(sessionUser.name)
+  if (name) return name
+  const emailPrefix = cleanText((sessionUser.email || '').split('@')[0] || '')
   return emailPrefix || 'User'
 }
 
-function inferRole(user: AuthUser, usersRole: unknown, bodyRole: unknown): Role {
-  const metadataRole = user.user_metadata?.role
+function inferRole(dbUserRole: unknown, sessionRole: Role, bodyRole: unknown): Role {
   if (bodyRole === 'creator' || bodyRole === 'brand') return bodyRole
-  if (usersRole === 'creator' || usersRole === 'brand') return usersRole
-  if (metadataRole === 'creator' || metadataRole === 'brand') return metadataRole
-  return 'creator'
+  if (dbUserRole === 'creator' || dbUserRole === 'brand') return dbUserRole
+  return sessionRole === 'brand' ? 'brand' : 'creator'
 }
 
-function getMetadataStep(user: AuthUser) {
-  const raw = Number(user.user_metadata?.onboarding_step || 1)
-  return clampStep(raw)
-}
+async function ensureCreatorRow(
+  sessionUser: SessionUser,
+  displayName?: string,
+  avatarUrl?: string | null
+) {
+  const [existing] = await db
+    .select({
+      id: creators.id,
+      displayName: creators.displayName,
+      avatarUrl: creators.avatarUrl,
+    })
+    .from(creators)
+    .where(eq(creators.userId, sessionUser.id))
+    .limit(1)
 
-function getMetadataOnboardingComplete(user: AuthUser) {
-  return Boolean(user.user_metadata?.onboarding_complete)
-}
-
-async function getClients() {
-  const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-  const anonKey = getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
-  const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-
-  const authClient = createClient(url, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-
-  const adminClient = createClient(url, serviceRoleKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-
-  return { authClient, adminClient }
-}
-
-async function authenticateRequest(request: NextRequest) {
-  const authHeader = request.headers.get('authorization') || ''
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
-  if (!token) {
-    return { error: NextResponse.json({ error: 'Missing auth token.' }, { status: 401 }) }
-  }
-
-  const { authClient, adminClient } = await getClients()
-  const { data: authData, error: authError } = await authClient.auth.getUser(token)
-  if (authError || !authData.user) {
-    return { error: NextResponse.json({ error: 'Not authenticated.' }, { status: 401 }) }
-  }
-
-  return { user: authData.user as AuthUser, adminClient }
-}
-
-async function ensureUserRow(adminClient: any, user: AuthUser, role: Role) {
-  const email = cleanText(user.email || '')
-
-  const { data: existing } = await adminClient
-    .from('users')
-    .select('id, role, email')
-    .eq('id', user.id)
-    .maybeSingle()
-
-  if (!existing) {
-    const insertPayload: Record<string, unknown> = {
-      id: user.id,
-      role,
-      email: email || null,
-    }
-
-    const { error } = await adminClient.from('users').insert(insertPayload)
-    if (error) throw new Error(error.message)
-
-    return {
-      id: user.id,
-      role,
-      email,
-    }
-  }
-
-  const patch: Record<string, unknown> = {}
-  if (existing.role !== role) patch.role = role
-  if (email && existing.email !== email) patch.email = email
-
-  if (Object.keys(patch).length > 0) {
-    const { error } = await adminClient.from('users').update(patch).eq('id', user.id)
-    if (error) throw new Error(error.message)
-  }
-
-  return {
-    id: existing.id,
-    role,
-    email: email || existing.email || '',
-  }
-}
-
-async function ensureCreatorRow(adminClient: any, user: AuthUser, displayName?: string, avatarUrl?: string | null) {
-  const { data: existing } = await adminClient
-    .from('creators')
-    .select('id, display_name, avatar_url')
-    .eq('user_id', user.id)
-    .maybeSingle()
-
-  const fallbackName = displayName || fallbackDisplayName(user)
-  const fallbackAvatar = cleanOptional(avatarUrl || user.user_metadata?.avatar_url || user.user_metadata?.picture)
+  const fallbackName = displayName || fallbackDisplayName(sessionUser)
+  const fallbackAvatar = cleanOptional(avatarUrl ?? sessionUser.image)
 
   if (existing?.id) {
-    const patch: Record<string, unknown> = {}
-    if (fallbackName && !existing.display_name) patch.display_name = fallbackName
-    if (fallbackAvatar && !existing.avatar_url) patch.avatar_url = fallbackAvatar
+    const patch: Partial<typeof creators.$inferInsert> = {}
+    if (fallbackName && !existing.displayName) patch.displayName = fallbackName
+    if (fallbackAvatar && !existing.avatarUrl) patch.avatarUrl = fallbackAvatar
 
     if (Object.keys(patch).length > 0) {
-      const { error } = await adminClient.from('creators').update(patch).eq('id', existing.id)
-      if (error) throw new Error(error.message)
+      patch.updatedAt = new Date()
+      await db.update(creators).set(patch).where(eq(creators.id, existing.id))
     }
 
-    return existing.id as string
+    return existing.id
   }
 
-  const { data, error } = await adminClient
-    .from('creators')
-    .insert({
-      user_id: user.id,
-      display_name: fallbackName,
-      avatar_url: fallbackAvatar,
+  const [inserted] = await db
+    .insert(creators)
+    .values({
+      userId: sessionUser.id,
+      displayName: fallbackName,
+      avatarUrl: fallbackAvatar,
       availability: 'open',
     })
-    .select('id')
-    .single()
+    .returning({ id: creators.id })
 
-  if (error || !data?.id) throw new Error(error?.message || 'Could not create creator profile.')
-  return data.id as string
+  if (!inserted?.id) throw new Error('Could not create creator profile.')
+  return inserted.id
 }
 
-async function isHandleTakenByAnotherUser(adminClient: any, handle: string, userId: string) {
-  const normalizedHandle = cleanText(handle).replace(/^@+/, '').toLowerCase()
-  if (!normalizedHandle) return false
+async function ensureBrandRow(sessionUser: SessionUser, companyName?: string) {
+  const [existing] = await db
+    .select({ id: brands.id, companyName: brands.companyName })
+    .from(brands)
+    .where(eq(brands.userId, sessionUser.id))
+    .limit(1)
 
-  const tagValue = `handle:${normalizedHandle}`
+  const fallbackCompany = cleanText(companyName || '') || fallbackDisplayName(sessionUser)
 
-  const { data: tagRows } = await adminClient
-    .from('creator_tags')
-    .select('creator_id')
-    .eq('tag', tagValue)
-    .limit(5)
-
-  if (Array.isArray(tagRows) && tagRows.length > 0) {
-    const creatorIds = tagRows
-      .map((row: { creator_id?: string | null }) => row.creator_id)
-      .filter((id: string | null | undefined): id is string => Boolean(id))
-
-    if (creatorIds.length > 0) {
-      const { data: creatorRows } = await adminClient
-        .from('creators')
-        .select('id, user_id')
-        .in('id', creatorIds)
-
-      const takenByOther = (creatorRows || []).some((row: { user_id?: string | null }) => (row.user_id || '') !== userId)
-      if (takenByOther) return true
+  if (existing?.id) {
+    if (!existing.companyName && fallbackCompany) {
+      await db
+        .update(brands)
+        .set({ companyName: fallbackCompany, updatedAt: new Date() })
+        .where(eq(brands.id, existing.id))
     }
+    return existing.id
   }
 
-  const { data: legacyRow } = await adminClient
-    .from('creators')
-    .select('user_id')
-    .ilike('handle', normalizedHandle)
-    .maybeSingle()
+  const [inserted] = await db
+    .insert(brands)
+    .values({
+      userId: sessionUser.id,
+      companyName: fallbackCompany,
+    })
+    .returning({ id: brands.id })
 
-  if (legacyRow?.user_id && legacyRow.user_id !== userId) return true
+  if (!inserted?.id) throw new Error('Could not create brand profile.')
+  return inserted.id
+}
+
+async function isHandleTakenByAnotherUser(handle: string, userId: string) {
+  const normalized = normalizeHandleInput(handle)
+  if (!normalized) return false
+  if (isReservedHandle(normalized)) return true
+
+  const [directMatch] = await db
+    .select({ userId: creators.userId })
+    .from(creators)
+    .where(and(ilike(creators.handle, normalized), ne(creators.userId, userId)))
+    .limit(1)
+
+  if (directMatch) return true
+
+  const tagRows = await db
+    .select({ creatorId: creatorTags.creatorId })
+    .from(creatorTags)
+    .where(eq(creatorTags.tag, `handle:${normalized}`))
+    .limit(5)
+
+  if (tagRows.length > 0) {
+    const ids = tagRows.map((row) => row.creatorId)
+    const owners = await db
+      .select({ userId: creators.userId })
+      .from(creators)
+      .where(inArray(creators.id, ids))
+
+    if (owners.some((owner) => owner.userId !== userId)) return true
+  }
 
   return false
 }
 
-async function ensureBrandRow(adminClient: any, user: AuthUser, companyName?: string) {
-  const { data: existing } = await adminClient
-    .from('brands')
-    .select('id, company_name')
-    .eq('user_id', user.id)
-    .maybeSingle()
-
-  const fallbackCompany = cleanText(companyName || '') || fallbackDisplayName(user)
-
-  if (existing?.id) {
-    if (!existing.company_name && fallbackCompany) {
-      const { error } = await adminClient.from('brands').update({ company_name: fallbackCompany }).eq('id', existing.id)
-      if (error) throw new Error(error.message)
-    }
-
-    return existing.id as string
-  }
-
-  const { data, error } = await adminClient
-    .from('brands')
-    .insert({
-      user_id: user.id,
-      company_name: fallbackCompany,
-    })
-    .select('id')
-    .single()
-
-  if (error || !data?.id) throw new Error(error?.message || 'Could not create brand profile.')
-  return data.id as string
-}
-
-async function getFreshAuthUser(adminClient: any, userId: string): Promise<AuthUser | null> {
-  const { data, error } = await adminClient.auth.admin.getUserById(userId)
-  if (error) throw new Error(error.message)
-  return (data?.user as AuthUser | null) || null
-}
-
-async function updateAuthMetadata(adminClient: any, userId: string, patch: Record<string, unknown>) {
-  const latestUser = await getFreshAuthUser(adminClient, userId)
-  const nextMetadata = {
-    ...(latestUser?.user_metadata || {}),
-    ...patch,
-  }
-
-  const { error } = await adminClient.auth.admin.updateUserById(userId, {
-    user_metadata: nextMetadata,
-  })
-
-  if (error) throw new Error(error.message)
-}
-
-async function getCurrentRows(adminClient: any, userId: string) {
-  const [creatorRow, brandRow, userRow] = await Promise.all([
-    adminClient.from('creators').select('id, display_name, avatar_url, bio').eq('user_id', userId).maybeSingle(),
-    adminClient.from('brands').select('id, company_name, bio, industry, website, logo_url').eq('user_id', userId).maybeSingle(),
-    adminClient.from('users').select('id, role').eq('id', userId).maybeSingle(),
+async function getCurrentRows(userId: string) {
+  const [[creatorRow], [brandRow], [dbUser]] = await Promise.all([
+    db
+      .select({
+        id: creators.id,
+        handle: creators.handle,
+        displayName: creators.displayName,
+        avatarUrl: creators.avatarUrl,
+        bio: creators.bio,
+      })
+      .from(creators)
+      .where(eq(creators.userId, userId))
+      .limit(1),
+    db
+      .select({
+        id: brands.id,
+        companyName: brands.companyName,
+        bio: brands.bio,
+        industry: brands.industry,
+        website: brands.website,
+        logoUrl: brands.logoUrl,
+      })
+      .from(brands)
+      .where(eq(brands.userId, userId))
+      .limit(1),
+    db
+      .select({
+        id: userTable.id,
+        name: userTable.name,
+        email: userTable.email,
+        image: userTable.image,
+        role: userTable.role,
+        onboardingStep: userTable.onboardingStep,
+        onboardingCompleted: userTable.onboardingCompleted,
+      })
+      .from(userTable)
+      .where(eq(userTable.id, userId))
+      .limit(1),
   ])
 
   return {
-    creator: creatorRow.data,
-    brand: brandRow.data,
-    user: userRow.data,
+    creator: creatorRow ?? null,
+    brand: brandRow ?? null,
+    user: dbUser ?? null,
   }
 }
 
-async function inferProgressStep(adminClient: any, role: Role, rows: Awaited<ReturnType<typeof getCurrentRows>>) {
+async function inferProgressStep(
+  role: Role,
+  rows: Awaited<ReturnType<typeof getCurrentRows>>
+) {
   if (role === 'creator') {
     if (!rows.creator?.id) return 1
 
     let inferredStep = 2
 
-    const [tagsQuery, portfolioQuery] = await Promise.all([
-      adminClient
-        .from('creator_tags')
-        .select('tag')
-        .eq('creator_id', rows.creator.id),
-      adminClient
-        .from('portfolio_items')
-        .select('url')
-        .eq('creator_id', rows.creator.id),
+    const [tags, portfolio] = await Promise.all([
+      db
+        .select({ tag: creatorTags.tag })
+        .from(creatorTags)
+        .where(eq(creatorTags.creatorId, rows.creator.id)),
+      db
+        .select({ url: portfolioItemsTable.url })
+        .from(portfolioItemsTable)
+        .where(eq(portfolioItemsTable.creatorId, rows.creator.id)),
     ])
 
-    const tags = (tagsQuery.data || []) as Array<{ tag?: string | null }>
-    const hasHandle = tags.some((entry) => (entry.tag || '').startsWith('handle:'))
+    const hasHandle =
+      Boolean(cleanText(rows.creator.handle)) ||
+      tags.some((entry) => entry.tag.startsWith('handle:'))
     const hasStepThreeSignal =
       Boolean(cleanText(rows.creator.bio)) ||
       tags.some((entry) => {
-        const tag = entry.tag || ''
-        return tag.startsWith('main_platform:') || tag.startsWith('followers:') || tag.startsWith('niche:')
+        const tag = entry.tag
+        return (
+          tag.startsWith('main_platform:') ||
+          tag.startsWith('followers:') ||
+          tag.startsWith('niche:')
+        )
       })
 
     if (hasHandle) inferredStep = 3
     if (hasStepThreeSignal) inferredStep = Math.max(inferredStep, 4)
 
-    const validPortfolioCount = ((portfolioQuery.data || []) as Array<{ url?: string | null }>)
-      .filter((item) => isRealPortfolioVideoUrl(cleanText(item?.url || '')))
-      .length
+    const validPortfolioCount = portfolio.filter((item) =>
+      isRealPortfolioVideoUrl(cleanText(item.url))
+    ).length
 
     if (validPortfolioCount >= MIN_PORTFOLIO_VIDEOS) inferredStep = 5
 
@@ -339,85 +273,87 @@ async function inferProgressStep(adminClient: any, role: Role, rows: Awaited<Ret
   if (!rows.brand?.id) return 1
 
   let inferredStep = 2
-  if (cleanText(rows.brand.company_name || '')) inferredStep = 3
-  if (cleanText(rows.brand.bio || '') || cleanText(rows.brand.industry || '') || cleanText(rows.brand.website || '')) {
+  if (cleanText(rows.brand.companyName)) inferredStep = 3
+  if (
+    cleanText(rows.brand.bio) ||
+    cleanText(rows.brand.industry) ||
+    cleanText(rows.brand.website)
+  ) {
     inferredStep = 4
   }
 
   return inferredStep
 }
 
-async function getCreatorSnapshot(adminClient: any, creatorId: string) {
-  const [tagsQuery, portfolioQuery, rateCardsQuery, funFactsQuery] = await Promise.all([
-    adminClient.from('creator_tags').select('tag').eq('creator_id', creatorId),
-    adminClient
-      .from('portfolio_items')
-      .select('url, platform, caption, category, thumbnail_url, sort_order, created_at')
-      .eq('creator_id', creatorId)
-      .order('sort_order', { ascending: true }),
-    adminClient
-      .from('creator_rate_cards')
-      .select('rate_name, rate_price, rate_desc, sort_order')
-      .eq('creator_id', creatorId)
-      .order('sort_order', { ascending: true }),
-    adminClient
-      .from('creator_fun_facts')
-      .select('fact, sort_order')
-      .eq('creator_id', creatorId)
-      .order('sort_order', { ascending: true }),
+async function getCreatorSnapshot(creatorId: string, directHandle?: string | null) {
+  const [tags, portfolio, rateCardsRows, funFactsRows] = await Promise.all([
+    db
+      .select({ tag: creatorTags.tag })
+      .from(creatorTags)
+      .where(eq(creatorTags.creatorId, creatorId)),
+    db
+      .select({
+        url: portfolioItemsTable.url,
+        platform: portfolioItemsTable.platform,
+        caption: portfolioItemsTable.caption,
+        category: portfolioItemsTable.category,
+        thumbnailUrl: portfolioItemsTable.thumbnailUrl,
+        sortOrder: portfolioItemsTable.sortOrder,
+      })
+      .from(portfolioItemsTable)
+      .where(eq(portfolioItemsTable.creatorId, creatorId))
+      .orderBy(asc(portfolioItemsTable.sortOrder)),
+    db
+      .select({
+        rateName: creatorRateCards.rateName,
+        ratePrice: creatorRateCards.ratePrice,
+        rateDesc: creatorRateCards.rateDesc,
+      })
+      .from(creatorRateCards)
+      .where(eq(creatorRateCards.creatorId, creatorId))
+      .orderBy(asc(creatorRateCards.sortOrder)),
+    db
+      .select({ fact: creatorFunFacts.fact })
+      .from(creatorFunFacts)
+      .where(eq(creatorFunFacts.creatorId, creatorId))
+      .orderBy(asc(creatorFunFacts.sortOrder)),
   ])
 
-  const tags = (tagsQuery.data || []) as Array<{ tag?: string | null }>
-  const portfolio = (portfolioQuery.data || []) as Array<{
-    url: string
-    platform: string | null
-    caption: string | null
-    category: string | null
-    thumbnail_url: string | null
-    sort_order: number | null
-    created_at: string
-  }>
-
   const readSingle = (prefix: string) =>
-    tags.find((entry) => (entry.tag || '').startsWith(prefix))?.tag?.replace(prefix, '').trim() || ''
+    tags.find((entry) => entry.tag.startsWith(prefix))?.tag.slice(prefix.length).trim() || ''
 
   const nicheTags = tags
-    .map((entry) => entry.tag || '')
+    .map((entry) => entry.tag)
     .filter((tag) => tag.startsWith('niche:'))
-    .map((tag) => tag.replace('niche:', '').trim())
+    .map((tag) => tag.slice('niche:'.length).trim())
     .filter(Boolean)
-
-  const rateCards = ((rateCardsQuery.data || []) as Array<{ rate_name?: string | null; rate_price?: string | null; rate_desc?: string | null }>)
-    .map((row) => ({
-      rateName: cleanText(row.rate_name || ''),
-      ratePrice: cleanText(row.rate_price || ''),
-      rateDesc: cleanText(row.rate_desc || ''),
-    }))
-    .slice(0, 3)
-
-  const funFacts = ((funFactsQuery.data || []) as Array<{ fact?: string | null }>)
-    .map((row) => cleanText(row.fact || ''))
-    .filter(Boolean)
-    .slice(0, 3)
 
   return {
-    handle: readSingle('handle:'),
+    handle: cleanText(directHandle) || readSingle('handle:'),
     mainPlatform: readSingle('main_platform:'),
     followerRange: readSingle('followers:'),
     nicheTags,
-    portfolioItems: portfolio.slice(0, 6).map((item) => ({
+    portfolioItems: portfolio.slice(0, MAX_PORTFOLIO_VIDEOS).map((item) => ({
       url: item.url,
       platform: item.platform || '',
       caption: item.caption || '',
       category: normalizePortfolioCategory(item.category),
-      thumbnailUrl: item.thumbnail_url,
+      thumbnailUrl: item.thumbnailUrl,
     })),
-    rateCards,
-    funFacts,
+    rateCards: rateCardsRows.slice(0, 3).map((row) => ({
+      rateName: cleanText(row.rateName),
+      ratePrice: cleanText(row.ratePrice),
+      rateDesc: cleanText(row.rateDesc),
+    })),
+    funFacts: funFactsRows
+      .map((row) => cleanText(row.fact))
+      .filter(Boolean)
+      .slice(0, 3),
   }
 }
 
 function buildProgressResponse(input: {
+  userId: string
   role: Role
   currentStep: number
   nextStep: number
@@ -433,6 +369,7 @@ function buildProgressResponse(input: {
 
   return NextResponse.json({
     ok: true,
+    userId: input.userId,
     role: input.role,
     currentStep: clampStep(input.currentStep),
     nextStep,
@@ -449,67 +386,65 @@ function buildProgressResponse(input: {
 
 export async function GET(request: NextRequest) {
   try {
-    const auth = await authenticateRequest(request)
-    if (auth.error) return auth.error
+    const sessionUser = await requireUser(request.headers)
+    const rows = await getCurrentRows(sessionUser.id)
 
-    const { adminClient, user } = auth
-    const rows = await getCurrentRows(adminClient, user.id)
-
-    const role = inferRole(user, rows.user?.role, null)
+    const role = inferRole(rows.user?.role, sessionUser.role, null)
     const creatorId = rows.creator?.id || null
     const brandId = rows.brand?.id || null
 
-    const metadataStep = getMetadataStep(user)
-    const onboardingComplete = getMetadataOnboardingComplete(user)
-    const inferredStep = await inferProgressStep(adminClient, role, rows)
+    const dbStep = clampStep(rows.user?.onboardingStep ?? 1)
+    const onboardingComplete = Boolean(rows.user?.onboardingCompleted)
+    const inferredStep = await inferProgressStep(role, rows)
 
-    const serverStep = onboardingComplete ? TOTAL_STEPS : Math.max(metadataStep, inferredStep)
+    const serverStep = onboardingComplete ? TOTAL_STEPS : Math.max(dbStep, inferredStep)
 
-    const metadata = user.user_metadata || {}
-    const fullName = cleanText(metadata.display_name || metadata.full_name || metadata.name || fallbackDisplayName(user))
+    const fullName = cleanText(
+      rows.creator?.displayName || rows.user?.name || fallbackDisplayName(sessionUser)
+    )
     const { firstName, lastName } = splitName(fullName)
 
-    const creatorSnapshot = creatorId ? await getCreatorSnapshot(adminClient, creatorId) : null
-
-    const profile = {
-      firstName: cleanText(metadata.first_name || firstName),
-      lastName: cleanText(metadata.last_name || lastName),
-      email: cleanText(user.email || ''),
-      avatarUrl: cleanOptional(metadata.avatar_url || metadata.picture || rows.creator?.avatar_url),
-      handle: cleanText(metadata.handle || creatorSnapshot?.handle || ''),
-      role,
-      bio: cleanText(rows.creator?.bio || metadata.bio),
-      nicheTags: Array.isArray(metadata.niche_tags) ? metadata.niche_tags : creatorSnapshot?.nicheTags || [],
-      mainPlatform: cleanText(metadata.main_platform || creatorSnapshot?.mainPlatform || ''),
-      followerRange: cleanText(metadata.follower_range || creatorSnapshot?.followerRange || ''),
-      portfolioItems: creatorSnapshot?.portfolioItems || (Array.isArray(metadata.portfolio_items) ? metadata.portfolio_items : []),
-      rateCards: creatorSnapshot?.rateCards || (Array.isArray(metadata.rateCards) ? metadata.rateCards : []),
-      funFacts: creatorSnapshot?.funFacts || (Array.isArray(metadata.funFacts) ? metadata.funFacts : []),
-      companyName: cleanText(rows.brand?.company_name || metadata.company_name),
-      companyDescription: cleanText(rows.brand?.bio || metadata.company_description),
-      industry: cleanText(rows.brand?.industry || metadata.industry),
-      website: cleanText(rows.brand?.website || metadata.website),
-      logoUrl: cleanOptional(rows.brand?.logo_url || metadata.logo_url),
-      brandDestination: cleanText(metadata.brand_destination) === '/jobs/new' ? '/jobs/new' : '/dashboard',
-    }
-
-    const redirectTo = onboardingComplete
-      ? role === 'brand'
-        ? '/dashboard'
-        : '/dashboard'
+    const creatorSnapshot = creatorId
+      ? await getCreatorSnapshot(creatorId, rows.creator?.handle)
       : null
 
+    const profile = {
+      firstName,
+      lastName,
+      email: cleanText(rows.user?.email || sessionUser.email || ''),
+      avatarUrl: cleanOptional(rows.creator?.avatarUrl || rows.user?.image || sessionUser.image),
+      handle: cleanText(creatorSnapshot?.handle || rows.creator?.handle || ''),
+      role,
+      bio: cleanText(rows.creator?.bio || ''),
+      nicheTags: creatorSnapshot?.nicheTags || [],
+      mainPlatform: cleanText(creatorSnapshot?.mainPlatform || ''),
+      followerRange: cleanText(creatorSnapshot?.followerRange || ''),
+      portfolioItems: creatorSnapshot?.portfolioItems || [],
+      rateCards: creatorSnapshot?.rateCards || [],
+      funFacts: creatorSnapshot?.funFacts || [],
+      companyName: cleanText(rows.brand?.companyName || ''),
+      companyDescription: cleanText(rows.brand?.bio || ''),
+      industry: cleanText(rows.brand?.industry || ''),
+      website: cleanText(rows.brand?.website || ''),
+      logoUrl: cleanOptional(rows.brand?.logoUrl),
+      brandDestination: '/dashboard' as const,
+    }
+
     return buildProgressResponse({
+      userId: sessionUser.id,
       role,
       currentStep: serverStep,
       nextStep: serverStep,
       onboardingComplete,
       creatorId,
       brandId,
-      redirectTo: redirectTo || undefined,
+      redirectTo: onboardingComplete ? '/dashboard' : undefined,
       profile,
     })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not load onboarding progress.'
     return NextResponse.json({ error: message }, { status: 500 })
   }
@@ -517,25 +452,22 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest, context: RouteContext) {
   try {
-    const auth = await authenticateRequest(request)
-    if (auth.error) return auth.error
-
+    const sessionUser = await requireUser(request.headers)
     const { step: rawStep } = await context.params
     const requestedStep = clampStep(Number(rawStep || 1))
-
-    const { adminClient, user } = auth
     const body = await request.json().catch(() => ({}))
 
-    const rowsBefore = await getCurrentRows(adminClient, user.id)
-    const role = inferRole(user, rowsBefore.user?.role, body?.role)
+    const rowsBefore = await getCurrentRows(sessionUser.id)
+    const role = inferRole(rowsBefore.user?.role, sessionUser.role, body?.role)
 
-    const metadataStep = getMetadataStep(user)
-    const onboardingComplete = getMetadataOnboardingComplete(user)
-    const inferredStep = await inferProgressStep(adminClient, role, rowsBefore)
-    const currentStep = onboardingComplete ? TOTAL_STEPS : Math.max(metadataStep, inferredStep)
+    const dbStep = clampStep(rowsBefore.user?.onboardingStep ?? 1)
+    const onboardingComplete = Boolean(rowsBefore.user?.onboardingCompleted)
+    const inferredStep = await inferProgressStep(role, rowsBefore)
+    const currentStep = onboardingComplete ? TOTAL_STEPS : Math.max(dbStep, inferredStep)
 
     if (onboardingComplete) {
       return buildProgressResponse({
+        userId: sessionUser.id,
         role,
         currentStep,
         nextStep: TOTAL_STEPS,
@@ -546,18 +478,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
       })
     }
 
-    if (requestedStep < currentStep) {
-      return buildProgressResponse({
-        role,
-        currentStep,
-        nextStep: currentStep,
-        onboardingComplete: false,
-        creatorId: rowsBefore.creator?.id,
-        brandId: rowsBefore.brand?.id,
-        skipped: true,
-      })
-    }
-
     if (requestedStep > currentStep) {
       return NextResponse.json(
         { error: `Complete step ${currentStep} before moving on.` },
@@ -565,175 +485,168 @@ export async function POST(request: NextRequest, context: RouteContext) {
       )
     }
 
-    let nextStep = currentStep
+    let nextStep = Math.max(currentStep, Math.min(requestedStep + 1, TOTAL_STEPS))
     let creatorId = rowsBefore.creator?.id || null
     let brandId = rowsBefore.brand?.id || null
     let redirectTo: string | undefined
 
     if (requestedStep === 1) {
-      await ensureUserRow(adminClient, user, role)
+      await db
+        .update(userTable)
+        .set({ role, updatedAt: new Date() })
+        .where(eq(userTable.id, sessionUser.id))
 
       if (role === 'creator') {
-        creatorId = await ensureCreatorRow(adminClient, user)
+        creatorId = await ensureCreatorRow(sessionUser)
       } else {
-        brandId = await ensureBrandRow(adminClient, user)
+        brandId = await ensureBrandRow(sessionUser)
       }
 
       nextStep = Math.max(currentStep, 2)
     }
 
     if (requestedStep === 2) {
-      await ensureUserRow(adminClient, user, role)
-
       const firstName = cleanText(body?.firstName)
       const lastName = cleanText(body?.lastName)
-      const email = cleanText(body?.email || user.email || '')
       const avatarUrl = cleanOptional(body?.avatarUrl)
-      const handle = cleanText(body?.handle).replace(/^@+/, '')
-      const displayName = cleanText(`${firstName} ${lastName}`) || fallbackDisplayName(user)
+      const handle = normalizeHandleInput(String(body?.handle || ''))
+      const displayName = cleanText(`${firstName} ${lastName}`) || fallbackDisplayName(sessionUser)
 
-      const userPatch: Record<string, unknown> = {}
-      if (email) userPatch.email = email
-
-      if (Object.keys(userPatch).length > 0) {
-        const { error } = await adminClient.from('users').update(userPatch).eq('id', user.id)
-        if (error) throw new Error(error.message)
-      }
+      await db
+        .update(userTable)
+        .set({
+          role,
+          name: displayName,
+          ...(avatarUrl ? { image: avatarUrl } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(userTable.id, sessionUser.id))
 
       if (role === 'creator') {
         if (handle) {
-          const taken = await isHandleTakenByAnotherUser(adminClient, handle, user.id)
+          const taken = await isHandleTakenByAnotherUser(handle, sessionUser.id)
           if (taken) {
-            return NextResponse.json({ error: 'That handle is already taken. Try a different one.' }, { status: 409 })
+            return NextResponse.json(
+              { error: 'That handle is already taken or reserved. Try a different one.' },
+              { status: 409 }
+            )
           }
         }
 
-        creatorId = await ensureCreatorRow(adminClient, user, displayName, avatarUrl)
-        const { error } = await adminClient
-          .from('creators')
-          .update({ display_name: displayName, avatar_url: avatarUrl })
-          .eq('id', creatorId)
-        if (error) throw new Error(error.message)
+        creatorId = await ensureCreatorRow(sessionUser, displayName, avatarUrl)
+        await db
+          .update(creators)
+          .set({
+            displayName,
+            avatarUrl,
+            ...(handle ? { handle } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(creators.id, creatorId))
       } else {
-        brandId = await ensureBrandRow(adminClient, user, displayName)
+        brandId = await ensureBrandRow(sessionUser, displayName)
       }
 
       nextStep = Math.max(currentStep, 3)
-
-      await updateAuthMetadata(adminClient, user.id, {
-        role,
-        first_name: firstName,
-        last_name: lastName,
-        display_name: displayName,
-        email,
-        avatar_url: avatarUrl,
-        handle,
-      })
     }
 
     if (requestedStep === 3) {
-      await ensureUserRow(adminClient, user, role)
-
       if (role === 'creator') {
-        creatorId = await ensureCreatorRow(adminClient, user)
+        creatorId = await ensureCreatorRow(sessionUser)
 
         const bio = cleanText(body?.bio).slice(0, 280)
         const mainPlatform = normalizeTag(body?.mainPlatform || 'tiktok')
         const followerRange = cleanText(body?.followerRange)
-        const handle = cleanText(body?.handle || user.user_metadata?.handle).replace(/^@+/, '')
-        const nicheTags = Array.isArray(body?.nicheTags)
-          ? body.nicheTags.map((tag: unknown) => cleanText(tag)).filter(Boolean).slice(0, 10)
+        const handle = normalizeHandleInput(
+          String(body?.handle || rowsBefore.creator?.handle || '')
+        )
+        const nicheTags: string[] = Array.isArray(body?.nicheTags)
+          ? body.nicheTags
+              .map((tag: unknown) => cleanText(tag))
+              .filter(Boolean)
+              .slice(0, 10)
           : []
 
         if (handle) {
-          const taken = await isHandleTakenByAnotherUser(adminClient, handle, user.id)
+          const taken = await isHandleTakenByAnotherUser(handle, sessionUser.id)
           if (taken) {
-            return NextResponse.json({ error: 'That handle is already taken. Try a different one.' }, { status: 409 })
+            return NextResponse.json(
+              { error: 'That handle is already taken or reserved. Try a different one.' },
+              { status: 409 }
+            )
           }
         }
 
-        const { error: creatorUpdateError } = await adminClient
-          .from('creators')
-          .update({ bio })
-          .eq('id', creatorId)
+        await db
+          .update(creators)
+          .set({
+            bio,
+            ...(handle ? { handle } : {}),
+            ...(nicheTags[0] ? { niche: nicheTags[0] } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(creators.id, creatorId))
 
-        if (creatorUpdateError) throw new Error(creatorUpdateError.message)
-
-        const { data: existingTags } = await adminClient
-          .from('creator_tags')
-          .select('id, tag')
-          .eq('creator_id', creatorId)
+        const existingTags = await db
+          .select({ id: creatorTags.id, tag: creatorTags.tag })
+          .from(creatorTags)
+          .where(eq(creatorTags.creatorId, creatorId))
 
         const managedPrefixes = ['handle:', 'main_platform:', 'followers:', 'niche:']
-        const managedTagIds = (existingTags || [])
-          .filter((row: { tag: string }) => managedPrefixes.some((prefix) => row.tag.startsWith(prefix)))
-          .map((row: { id: string }) => row.id)
+        const managedTagIds = existingTags
+          .filter((row) => managedPrefixes.some((prefix) => row.tag.startsWith(prefix)))
+          .map((row) => row.id)
 
         if (managedTagIds.length > 0) {
-          const { error } = await adminClient.from('creator_tags').delete().in('id', managedTagIds)
-          if (error) throw new Error(error.message)
+          await db.delete(creatorTags).where(inArray(creatorTags.id, managedTagIds))
         }
 
         const tagsToInsert = [
           ...(handle ? [`handle:${handle}`] : []),
           ...(mainPlatform ? [`main_platform:${mainPlatform}`] : []),
           ...(followerRange ? [`followers:${followerRange}`] : []),
-          ...nicheTags.map((tag: string) => `niche:${tag}`),
-        ].map((tag) => ({ creator_id: creatorId, tag }))
+          ...nicheTags.map((tag) => `niche:${tag}`),
+        ].map((tag) => ({ creatorId: creatorId as string, tag }))
 
         if (tagsToInsert.length > 0) {
-          const { error } = await adminClient.from('creator_tags').insert(tagsToInsert)
-          if (error) throw new Error(error.message)
+          await db.insert(creatorTags).values(tagsToInsert)
         }
-
-        await updateAuthMetadata(adminClient, user.id, {
-          bio,
-          main_platform: mainPlatform,
-          follower_range: followerRange,
-          niche_tags: nicheTags,
-          handle,
-        })
       } else {
-        brandId = await ensureBrandRow(adminClient, user, body?.companyName)
+        brandId = await ensureBrandRow(sessionUser, body?.companyName)
 
-        const companyName = cleanText(body?.companyName) || fallbackDisplayName(user)
+        const companyName = cleanText(body?.companyName) || fallbackDisplayName(sessionUser)
         const companyDescription = cleanOptional(body?.companyDescription)
         const industry = cleanOptional(body?.industry)
         const website = cleanOptional(body?.website)
 
-        const { error } = await adminClient
-          .from('brands')
-          .update({
-            company_name: companyName,
+        await db
+          .update(brands)
+          .set({
+            companyName,
             bio: companyDescription,
             industry,
             website,
+            updatedAt: new Date(),
           })
-          .eq('id', brandId)
-
-        if (error) throw new Error(error.message)
-
-        await updateAuthMetadata(adminClient, user.id, {
-          company_name: companyName,
-          company_description: companyDescription,
-          industry,
-          website,
-        })
+          .where(eq(brands.id, brandId))
       }
 
       nextStep = Math.max(currentStep, 4)
     }
 
     if (requestedStep === 4) {
-      await ensureUserRow(adminClient, user, role)
-
       if (role === 'creator') {
-        creatorId = await ensureCreatorRow(adminClient, user)
+        creatorId = await ensureCreatorRow(sessionUser)
 
         const portfolioItems = Array.isArray(body?.portfolioItems)
           ? body.portfolioItems
               .map((item: unknown) => {
-                const row = item as { url?: string; platform?: string; caption?: string; category?: string }
+                const row = item as {
+                  url?: string
+                  platform?: string
+                  caption?: string
+                  category?: string
+                }
                 const url = cleanText(row?.url)
                 const platform = detectPortfolioPlatform(url, row?.platform || body?.mainPlatform)
                 const caption = cleanOptional(row?.caption)
@@ -741,20 +654,27 @@ export async function POST(request: NextRequest, context: RouteContext) {
                 return { url, platform, caption, category }
               })
               .filter((item: { url: string }) => Boolean(item.url))
-              .slice(0, 6)
+              .slice(0, MAX_PORTFOLIO_VIDEOS)
           : []
 
         const rateCards = Array.isArray(body?.rateCards)
           ? body.rateCards
               .map((item: unknown) => {
-                const row = item as { rateName?: string; ratePrice?: string; rateDesc?: string }
+                const row = item as {
+                  rateName?: string
+                  ratePrice?: string
+                  rateDesc?: string
+                }
                 return {
                   rateName: cleanText(row?.rateName),
                   ratePrice: cleanText(row?.ratePrice),
                   rateDesc: cleanText(row?.rateDesc),
                 }
               })
-              .filter((item: { rateName: string; ratePrice: string; rateDesc: string }) => item.rateName || item.ratePrice || item.rateDesc)
+              .filter(
+                (item: { rateName: string; ratePrice: string; rateDesc: string }) =>
+                  item.rateName || item.ratePrice || item.rateDesc
+              )
               .slice(0, 3)
           : []
 
@@ -765,138 +685,152 @@ export async function POST(request: NextRequest, context: RouteContext) {
               .slice(0, 3)
           : []
 
-        const validPortfolioCount = portfolioItems.filter((item: { url: string }) => isRealPortfolioVideoUrl(item.url)).length
-        if (validPortfolioCount < MIN_PORTFOLIO_VIDEOS) {
+        const validPortfolioCount = portfolioItems.filter((item: { url: string }) =>
+          isRealPortfolioVideoUrl(item.url)
+        ).length
+
+        if (
+          validPortfolioCount < MIN_PORTFOLIO_VIDEOS ||
+          portfolioItems.length > MAX_PORTFOLIO_VIDEOS
+        ) {
           return NextResponse.json(
-            { error: `Add at least ${MIN_PORTFOLIO_VIDEOS} valid portfolio videos before continuing.` },
+            {
+              error: `Add between ${MIN_PORTFOLIO_VIDEOS} and ${MAX_PORTFOLIO_VIDEOS} valid portfolio videos before continuing.`,
+            },
             { status: 400 }
           )
         }
 
-        const { error: deleteError } = await adminClient
-          .from('portfolio_items')
-          .delete()
-          .eq('creator_id', creatorId)
-        if (deleteError) throw new Error(deleteError.message)
+        await db.delete(portfolioItemsTable).where(eq(portfolioItemsTable.creatorId, creatorId))
 
         if (portfolioItems.length > 0) {
-          const payload = portfolioItems.map((item: { url: string; platform: string; caption: string | null; category: string }, index: number) => ({
-            creator_id: creatorId,
-            url: item.url,
-            platform: item.platform,
-            category: item.category || inferPortfolioCategory({ caption: item.caption, platform: item.platform }),
-            caption: item.caption,
-            type: inferPortfolioType(item.url),
-            thumbnail_url: inferPortfolioThumbnail(item.url, item.platform),
-            sort_order: index,
-          }))
-
-          const { error } = await adminClient.from('portfolio_items').insert(payload)
-          if (error) throw new Error(error.message)
+          await db.insert(portfolioItemsTable).values(
+            portfolioItems.map(
+              (
+                item: { url: string; platform: string; caption: string | null; category: string },
+                index: number
+              ) => ({
+                creatorId: creatorId as string,
+                url: item.url,
+                videoUrl: item.url,
+                platform: item.platform,
+                category:
+                  item.category ||
+                  inferPortfolioCategory({ caption: item.caption, platform: item.platform }),
+                caption: item.caption,
+                type: inferPortfolioType(item.url),
+                thumbnailUrl: inferPortfolioThumbnail(item.url, item.platform),
+                sortOrder: index,
+              })
+            )
+          )
         }
 
-        await adminClient.from('creator_rate_cards').delete().eq('creator_id', creatorId)
+        await db.delete(creatorRateCards).where(eq(creatorRateCards.creatorId, creatorId))
         if (rateCards.length > 0) {
-          const { error: rateCardsError } = await adminClient.from('creator_rate_cards').insert(
-            rateCards.map((item: { rateName: string; ratePrice: string; rateDesc: string }, index: number) => ({
-              creator_id: creatorId,
-              rate_name: item.rateName,
-              rate_price: item.ratePrice,
-              rate_desc: item.rateDesc,
-              sort_order: index,
-            }))
+          await db.insert(creatorRateCards).values(
+            rateCards.map(
+              (
+                item: { rateName: string; ratePrice: string; rateDesc: string },
+                index: number
+              ) => ({
+                creatorId: creatorId as string,
+                rateName: item.rateName,
+                ratePrice: item.ratePrice,
+                rateDesc: item.rateDesc,
+                sortOrder: index,
+              })
+            )
           )
-          if (rateCardsError) throw new Error(rateCardsError.message)
         }
 
-        await adminClient.from('creator_fun_facts').delete().eq('creator_id', creatorId)
+        await db.delete(creatorFunFacts).where(eq(creatorFunFacts.creatorId, creatorId))
         if (funFacts.length > 0) {
-          const { error: funFactsError } = await adminClient.from('creator_fun_facts').insert(
+          await db.insert(creatorFunFacts).values(
             funFacts.map((fact: string, index: number) => ({
-              creator_id: creatorId,
+              creatorId: creatorId as string,
               fact,
-              sort_order: index,
+              sortOrder: index,
             }))
           )
-          if (funFactsError) throw new Error(funFactsError.message)
         }
-
-        await updateAuthMetadata(adminClient, user.id, {
-          portfolio_items: portfolioItems,
-          rateCards,
-          funFacts,
-        })
       } else {
-        brandId = await ensureBrandRow(adminClient, user)
-        const destination = cleanText(body?.brandDestination) === '/jobs/new' ? '/jobs/new' : '/dashboard'
-
-        await updateAuthMetadata(adminClient, user.id, {
-          brand_destination: destination,
-        })
+        brandId = await ensureBrandRow(sessionUser)
       }
 
       nextStep = Math.max(currentStep, 5)
     }
 
     if (requestedStep === 5) {
-      await ensureUserRow(adminClient, user, role)
+      let displayHandle = normalizeHandleInput(
+        String(body?.handle || rowsBefore.creator?.handle || '')
+      )
 
       if (role === 'creator') {
-        creatorId = await ensureCreatorRow(adminClient, user)
+        creatorId = await ensureCreatorRow(sessionUser)
 
-        const { data: savedPortfolio } = await adminClient
-          .from('portfolio_items')
-          .select('url')
-          .eq('creator_id', creatorId)
+        const savedPortfolio = await db
+          .select({ url: portfolioItemsTable.url })
+          .from(portfolioItemsTable)
+          .where(eq(portfolioItemsTable.creatorId, creatorId))
 
-        const validPortfolioCount = (savedPortfolio || [])
-          .filter((item: { url?: string | null }) => isRealPortfolioVideoUrl(cleanText(item?.url || '')))
-          .length
+        const validPortfolioCount = savedPortfolio.filter((item) =>
+          isRealPortfolioVideoUrl(cleanText(item.url))
+        ).length
 
         if (validPortfolioCount < MIN_PORTFOLIO_VIDEOS) {
           return NextResponse.json(
-            { error: `Add at least ${MIN_PORTFOLIO_VIDEOS} valid portfolio videos before finishing onboarding.` },
+            {
+              error: `Add at least ${MIN_PORTFOLIO_VIDEOS} valid portfolio videos before finishing onboarding.`,
+            },
             { status: 400 }
           )
         }
-      }
 
-      if (role === 'brand') brandId = await ensureBrandRow(adminClient, user)
+        if (displayHandle) {
+          const taken = await isHandleTakenByAnotherUser(displayHandle, sessionUser.id)
+          if (taken) {
+            return NextResponse.json(
+              { error: 'That handle is already taken or reserved. Try a different one.' },
+              { status: 409 }
+            )
+          }
 
-      const { error: userRoleUpdateError } = await adminClient
-        .from('users')
-        .update({ role })
-        .eq('id', user.id)
-
-      if (userRoleUpdateError) throw new Error(userRoleUpdateError.message)
-
-      const displayHandle = cleanText(body?.handle || user.user_metadata?.handle).replace(/^@+/, '')
-      if (role === 'creator' && displayHandle) {
-        const taken = await isHandleTakenByAnotherUser(adminClient, displayHandle, user.id)
-        if (taken) {
-          return NextResponse.json({ error: 'That handle is already taken. Try a different one.' }, { status: 409 })
+          await db
+            .update(creators)
+            .set({ handle: displayHandle, updatedAt: new Date() })
+            .where(eq(creators.id, creatorId))
         }
+      } else {
+        brandId = await ensureBrandRow(sessionUser)
+        displayHandle = ''
       }
+
+      await db
+        .update(userTable)
+        .set({
+          role,
+          onboardingCompleted: true,
+          onboardingStep: TOTAL_STEPS,
+          updatedAt: new Date(),
+        })
+        .where(eq(userTable.id, sessionUser.id))
+
       const publicProfilePath = displayHandle ? `/${displayHandle}` : '/dashboard'
-
-      redirectTo = role === 'brand'
-        ? cleanText(body?.brandDestination) === '/jobs/new'
-          ? '/jobs/new?onboarding=brand&next=brief'
-          : '/dashboard?onboarding=brand'
-        : `/dashboard?onboarding=creator&profile=${encodeURIComponent(`https://ottougc.com${publicProfilePath}`)}&handle=${encodeURIComponent(displayHandle)}`
-
-      nextStep = TOTAL_STEPS
-
-      await updateAuthMetadata(adminClient, user.id, {
-        role,
-        onboarding_complete: true,
-        onboarding_step: TOTAL_STEPS,
-      })
+      redirectTo =
+        role === 'brand'
+          ? cleanText(body?.brandDestination) === '/jobs/new'
+            ? '/jobs/new?onboarding=brand&next=brief'
+            : '/dashboard?onboarding=brand'
+          : `/dashboard?onboarding=creator&profile=${encodeURIComponent(
+              `https://ottougc.com${publicProfilePath}`
+            )}&handle=${encodeURIComponent(displayHandle)}`
 
       return buildProgressResponse({
+        userId: sessionUser.id,
         role,
         currentStep,
-        nextStep,
+        nextStep: TOTAL_STEPS,
         onboardingComplete: true,
         creatorId,
         brandId,
@@ -904,13 +838,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
       })
     }
 
-    await updateAuthMetadata(adminClient, user.id, {
-      role,
-      onboarding_complete: false,
-      onboarding_step: nextStep,
-    })
+    await db
+      .update(userTable)
+      .set({
+        role,
+        onboardingCompleted: false,
+        onboardingStep: nextStep,
+        updatedAt: new Date(),
+      })
+      .where(eq(userTable.id, sessionUser.id))
 
     return buildProgressResponse({
+      userId: sessionUser.id,
       role,
       currentStep,
       nextStep,
@@ -920,6 +859,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
       redirectTo,
     })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not save onboarding step.'
     return NextResponse.json({ error: message }, { status: 500 })
   }

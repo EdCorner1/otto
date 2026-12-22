@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { and, desc, eq } from 'drizzle-orm'
+import { brands, db, jobs, user as userTable } from '@/db'
+import { requireUser, UnauthorizedError } from '@/lib/session'
 
 export const runtime = 'nodejs'
 
@@ -15,55 +17,96 @@ type BrandUpdatePayload = {
   website?: string
 }
 
-function getEnv(name: string) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
-
 function normalizeOptional(value: unknown) {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : null
 }
 
-export async function GET(_request: NextRequest, context: RouteContext) {
+export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params
 
-    const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-    const anonKey = getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
+    let brandRow:
+      | {
+          id: string
+          userId: string
+          companyName: string
+          logoUrl: string | null
+          bio: string | null
+          industry: string | null
+          website: string | null
+          createdAt: Date
+        }
+      | undefined
 
-    const client = createClient(url, anonKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
+    if (id === 'me') {
+      const sessionUser = await requireUser(request.headers)
+      const [found] = await db
+        .select({
+          id: brands.id,
+          userId: brands.userId,
+          companyName: brands.companyName,
+          logoUrl: brands.logoUrl,
+          bio: brands.bio,
+          industry: brands.industry,
+          website: brands.website,
+          createdAt: brands.createdAt,
+        })
+        .from(brands)
+        .where(eq(brands.userId, sessionUser.id))
+        .limit(1)
+      brandRow = found
+    } else {
+      const [found] = await db
+        .select({
+          id: brands.id,
+          userId: brands.userId,
+          companyName: brands.companyName,
+          logoUrl: brands.logoUrl,
+          bio: brands.bio,
+          industry: brands.industry,
+          website: brands.website,
+          createdAt: brands.createdAt,
+        })
+        .from(brands)
+        .where(eq(brands.id, id))
+        .limit(1)
+      brandRow = found
+    }
 
-    const { data: brand, error: brandError } = await client
-      .from('brands')
-      .select('id, company_name, logo_url, bio, industry, website, created_at')
-      .eq('id', id)
-      .maybeSingle()
-
-    if (brandError || !brand) {
+    if (!brandRow) {
       return NextResponse.json({ error: 'Brand not found.' }, { status: 404 })
     }
 
-    const { data: jobs, error: jobsError } = await client
-      .from('jobs')
-      .select('id, title, budget_range, deadline, platforms, status')
-      .eq('brand_id', id)
-      .eq('status', 'open')
-      .order('created_at', { ascending: false })
-
-    if (jobsError) {
-      return NextResponse.json({ error: jobsError.message }, { status: 500 })
-    }
+    const activeBriefs = await db
+      .select({
+        id: jobs.id,
+        title: jobs.title,
+        budget_range: jobs.budgetRange,
+        deadline: jobs.deadline,
+        platforms: jobs.platforms,
+        status: jobs.status,
+      })
+      .from(jobs)
+      .where(and(eq(jobs.brandId, brandRow.id), eq(jobs.status, 'open')))
+      .orderBy(desc(jobs.createdAt))
 
     return NextResponse.json({
-      ...brand,
-      active_briefs: jobs || [],
+      id: brandRow.id,
+      user_id: brandRow.userId,
+      company_name: brandRow.companyName,
+      logo_url: brandRow.logoUrl,
+      bio: brandRow.bio,
+      industry: brandRow.industry,
+      website: brandRow.website,
+      created_at: brandRow.createdAt.toISOString(),
+      active_briefs: activeBriefs,
     })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not load brand profile.'
     return NextResponse.json({ error: message }, { status: 500 })
   }
@@ -71,79 +114,62 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
 export async function PATCH(request: NextRequest, context: RouteContext) {
   try {
+    const sessionUser = await requireUser(request.headers)
     const { id } = await context.params
-    const authHeader = request.headers.get('authorization') || ''
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
 
-    if (!token) {
-      return NextResponse.json({ error: 'Missing auth token.' }, { status: 401 })
-    }
+    const [existingBrand] = await db
+      .select({ id: brands.id, userId: brands.userId, companyName: brands.companyName })
+      .from(brands)
+      .where(id === 'me' ? eq(brands.userId, sessionUser.id) : eq(brands.id, id))
+      .limit(1)
 
-    const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-    const anonKey = getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
-    const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-
-    const authClient = createClient(url, anonKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
-    const adminClient = createClient(url, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
-
-    const { data: authData, error: authError } = await authClient.auth.getUser(token)
-    if (authError || !authData.user) {
-      return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 })
-    }
-
-    const user = authData.user
-
-    const { data: existingBrand, error: existingBrandError } = await adminClient
-      .from('brands')
-      .select('id, user_id')
-      .eq('id', id)
-      .maybeSingle()
-
-    if (existingBrandError || !existingBrand) {
+    if (!existingBrand) {
       return NextResponse.json({ error: 'Brand not found.' }, { status: 404 })
     }
 
-    if (existingBrand.user_id !== user.id) {
+    if (existingBrand.userId !== sessionUser.id) {
       return NextResponse.json({ error: 'Forbidden.' }, { status: 403 })
     }
 
     const body = (await request.json()) as BrandUpdatePayload
+    const companyName = normalizeOptional(body.company_name) || existingBrand.companyName
 
-    const updatePayload = {
-      company_name: normalizeOptional(body.company_name),
-      bio: normalizeOptional(body.bio),
-      logo_url: normalizeOptional(body.logo_url),
-      industry: normalizeOptional(body.industry),
-      website: normalizeOptional(body.website),
+    const [updatedBrand] = await db
+      .update(brands)
+      .set({
+        companyName,
+        bio: normalizeOptional(body.bio),
+        logoUrl: normalizeOptional(body.logo_url),
+        industry: normalizeOptional(body.industry),
+        website: normalizeOptional(body.website),
+        updatedAt: new Date(),
+      })
+      .where(eq(brands.id, existingBrand.id))
+      .returning({
+        id: brands.id,
+        company_name: brands.companyName,
+        logo_url: brands.logoUrl,
+        bio: brands.bio,
+        industry: brands.industry,
+        website: brands.website,
+        created_at: brands.createdAt,
+        updated_at: brands.updatedAt,
+      })
+
+    if (!updatedBrand) {
+      return NextResponse.json({ error: 'Could not update brand.' }, { status: 500 })
     }
 
-    const { data: updatedBrand, error: updateError } = await adminClient
-      .from('brands')
-      .update(updatePayload)
-      .eq('id', id)
-      .select('id, company_name, logo_url, bio, industry, website, created_at, updated_at')
-      .single()
-
-    if (updateError || !updatedBrand) {
-      return NextResponse.json({ error: updateError?.message || 'Could not update brand.' }, { status: 500 })
-    }
-
-    const trimmedCompanyName = normalizeOptional(body.company_name)
-
-    await adminClient.auth.admin.updateUserById(user.id, {
-      user_metadata: {
-        ...(user.user_metadata || {}),
-        role: 'brand',
-        ...(trimmedCompanyName ? { company_name: trimmedCompanyName } : {}),
-      },
-    })
+    await db
+      .update(userTable)
+      .set({ role: 'brand', updatedAt: new Date() })
+      .where(eq(userTable.id, sessionUser.id))
 
     return NextResponse.json({ ok: true, brand: updatedBrand })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not update brand profile.'
     return NextResponse.json({ error: message }, { status: 500 })
   }

@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { eq, sql } from 'drizzle-orm'
+import { creators, db, portfolioItems } from '@/db'
+import { requireUser, UnauthorizedError } from '@/lib/session'
+import { uploadPublicFile } from '@/lib/storage'
 import {
   DIRECT_VIDEO_PLATFORM,
+  MAX_PORTFOLIO_VIDEOS,
+  MAX_VIDEO_SIZE_BYTES,
   PORTFOLIO_VIDEO_BUCKET,
   detectPortfolioPlatform,
   formatVideoTitleFromFilename,
@@ -11,16 +16,8 @@ import {
 
 export const runtime = 'nodejs'
 
-const MAX_FILE_SIZE = 50 * 1024 * 1024
-const MAX_VIDEOS = 6
 const ALLOWED_TYPES = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'])
 const ALLOWED_EXTENSIONS = new Set(['mp4', 'mov', 'webm', 'm4v'])
-
-function getEnv(name: string) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
 
 function extensionForFile(file: File) {
   const fromName = file.name.split('.').pop()?.trim().toLowerCase()
@@ -33,55 +30,9 @@ function extensionForFile(file: File) {
   return null
 }
 
-async function getAuthUserIdFromToken(token: string) {
-  const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-  const anonKey = getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
-  const authClient = createClient(url, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-
-  const { data, error } = await authClient.auth.getUser(token)
-  if (error || !data.user) return null
-  return data.user.id
-}
-
-type StorageAdminClient = {
-  storage: {
-    listBuckets: () => Promise<{ data: Array<{ name?: string; id?: string }> | null; error: { message: string } | null }>
-    createBucket: (
-      id: string,
-      options: { public: boolean; fileSizeLimit: number; allowedMimeTypes: string[] }
-    ) => Promise<{ error: { message: string } | null }>
-  }
-}
-
-async function ensureVideosBucket(admin: StorageAdminClient) {
-  const { data: buckets, error: listError } = await admin.storage.listBuckets()
-  if (listError) throw new Error(listError.message)
-
-  const existing = buckets?.find((bucket: { name?: string; id?: string }) => bucket.name === PORTFOLIO_VIDEO_BUCKET || bucket.id === PORTFOLIO_VIDEO_BUCKET)
-  if (existing) return
-
-  const { error: createError } = await admin.storage.createBucket(PORTFOLIO_VIDEO_BUCKET, {
-    public: true,
-    fileSizeLimit: 52428800,
-    allowedMimeTypes: Array.from(ALLOWED_TYPES),
-  })
-
-  if (createError && !createError.message.toLowerCase().includes('already exists')) {
-    throw new Error(createError.message)
-  }
-}
-
 export async function POST(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization') || ''
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
-
-    if (!token) return NextResponse.json({ error: 'Missing auth token.' }, { status: 401 })
-
-    const requesterId = await getAuthUserIdFromToken(token)
-    if (!requesterId) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 })
+    const sessionUser = await requireUser(request.headers)
 
     const formData = await request.formData()
     const creatorId = String(formData.get('creatorId') || '').trim()
@@ -96,66 +47,62 @@ export async function POST(request: NextRequest) {
     }
 
     const extension = extensionForFile(fileValue)
-    if (!extension || (!ALLOWED_TYPES.has(fileValue.type) && fileValue.type !== 'application/octet-stream')) {
-      return NextResponse.json({ error: 'Unsupported video type. Upload MP4, MOV, or WebM.' }, { status: 400 })
+    if (
+      !extension ||
+      (!ALLOWED_TYPES.has(fileValue.type) && fileValue.type !== 'application/octet-stream')
+    ) {
+      return NextResponse.json(
+        { error: 'Unsupported video type. Upload MP4, MOV, or WebM.' },
+        { status: 400 }
+      )
     }
 
-    if (fileValue.size > MAX_FILE_SIZE) {
-      return NextResponse.json({ error: 'Video must be 100MB or smaller.' }, { status: 400 })
+    if (fileValue.size > MAX_VIDEO_SIZE_BYTES) {
+      return NextResponse.json(
+        { error: `Video must be ${Math.round(MAX_VIDEO_SIZE_BYTES / 1024 / 1024)}MB or smaller.` },
+        { status: 400 }
+      )
     }
 
-    const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-    const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-    const admin = createClient(url, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
+    const [creator] = await db
+      .select({ id: creators.id, userId: creators.userId })
+      .from(creators)
+      .where(eq(creators.id, creatorId))
+      .limit(1)
 
-    const { data: creator, error: creatorError } = await admin
-      .from('creators')
-      .select('id, user_id')
-      .eq('id', creatorId)
-      .single()
-
-    if (creatorError || !creator) {
+    if (!creator) {
       return NextResponse.json({ error: 'Creator not found.' }, { status: 404 })
     }
 
-    if (creator.user_id !== requesterId) {
-      return NextResponse.json({ error: 'You can only upload videos to your own profile.' }, { status: 403 })
+    if (creator.userId !== sessionUser.id) {
+      return NextResponse.json(
+        { error: 'You can only upload videos to your own profile.' },
+        { status: 403 }
+      )
     }
 
-    const { count, error: countError } = await admin
-      .from('portfolio_items')
-      .select('id', { count: 'exact', head: true })
-      .eq('creator_id', creatorId)
+    const [countRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(portfolioItems)
+      .where(eq(portfolioItems.creatorId, creatorId))
 
-    if (countError) {
-      return NextResponse.json({ error: countError.message }, { status: 500 })
+    if ((countRow?.count ?? 0) >= MAX_PORTFOLIO_VIDEOS) {
+      return NextResponse.json(
+        { error: `You can only add up to ${MAX_PORTFOLIO_VIDEOS} portfolio videos.` },
+        { status: 400 }
+      )
     }
 
-    if ((count || 0) >= MAX_VIDEOS) {
-      return NextResponse.json({ error: 'You can only add up to 6 portfolio videos.' }, { status: 400 })
-    }
+    const pathname = `${PORTFOLIO_VIDEO_BUCKET}/creators/${creatorId}/${randomUUID()}.${extension}`
+    const uploaded = await uploadPublicFile({
+      pathname,
+      body: fileValue,
+      contentType: fileValue.type || `video/${extension}`,
+      addRandomSuffix: false,
+      cacheControlMaxAge: 3600,
+    })
 
-    await ensureVideosBucket(admin)
-
-    const filePath = `creators/${creatorId}/${randomUUID()}.${extension}`
-    const arrayBuffer = await fileValue.arrayBuffer()
-
-    const { error: uploadError } = await admin.storage
-      .from(PORTFOLIO_VIDEO_BUCKET)
-      .upload(filePath, arrayBuffer, {
-        contentType: fileValue.type || `video/${extension}`,
-        upsert: false,
-        cacheControl: '3600',
-      })
-
-    if (uploadError) {
-      return NextResponse.json({ error: uploadError.message }, { status: 500 })
-    }
-
-    const { data: publicUrlData } = admin.storage.from(PORTFOLIO_VIDEO_BUCKET).getPublicUrl(filePath)
-    const publicUrl = publicUrlData.publicUrl
+    const publicUrl = uploaded.url
     const title = formatVideoTitleFromFilename(fileValue.name)
     const platform = detectPortfolioPlatform(publicUrl, DIRECT_VIDEO_PLATFORM)
 
@@ -165,9 +112,12 @@ export async function POST(request: NextRequest) {
       title,
       platform,
       thumbnailUrl: inferPortfolioThumbnail(publicUrl, platform),
-      filePath,
+      filePath: uploaded.pathname,
     })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not upload video.'
     return NextResponse.json({ error: message }, { status: 500 })
   }

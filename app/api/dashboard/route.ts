@@ -1,9 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { desc, eq, inArray } from 'drizzle-orm'
+import {
+  applications,
+  brands,
+  creators,
+  creatorSocials,
+  creatorTags,
+  db,
+  deals,
+  jobs,
+  messages,
+  notifications,
+  user as userTable,
+} from '@/db'
+import { requireUser, UnauthorizedError } from '@/lib/session'
 
 export const runtime = 'nodejs'
-
-type Role = 'brand' | 'creator'
 
 type ActivityItem = {
   id: string
@@ -14,13 +26,7 @@ type ActivityItem = {
   href: string
 }
 
-function getEnv(name: string) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
-
-function asMoney(value: unknown) {
+function asMoney(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (typeof value === 'string') {
     const parsed = Number(value)
@@ -29,346 +35,305 @@ function asMoney(value: unknown) {
   return 0
 }
 
-function startOfMonthIso() {
+function startOfMonth(): Date {
   const now = new Date()
-  const start = new Date(now.getFullYear(), now.getMonth(), 1)
-  return start.toISOString()
+  return new Date(now.getFullYear(), now.getMonth(), 1)
 }
 
-function isSettledStatus(status: string) {
+function isSettledStatus(status: string): boolean {
   return ['paid', 'complete'].includes(status)
 }
 
-function isPendingStatus(status: string) {
-  return ['proposed', 'application_sent', 'under_review', 'offered', 'accepted', 'in_progress', 'submitted', 'reviewed', 'approved'].includes(status)
+function isPendingStatus(status: string): boolean {
+  return [
+    'proposed',
+    'application_sent',
+    'under_review',
+    'offered',
+    'accepted',
+    'in_progress',
+    'submitted',
+    'reviewed',
+    'approved',
+  ].includes(status)
 }
 
-function isActiveDealStatus(status: string) {
+function isActiveDealStatus(status: string): boolean {
   return !['complete', 'archived', 'cancelled', 'declined'].includes(status)
 }
 
-function normalizeRole(input: unknown): Role | null {
-  return input === 'brand' || input === 'creator' ? input : null
-}
+async function resolveSenderNames(senderIds: string[]): Promise<Map<string, string>> {
+  const uniqueIds = Array.from(new Set(senderIds.filter(Boolean)))
+  const map = new Map<string, string>()
+  if (!uniqueIds.length) return map
 
-function relationOne<T>(value: T | T[] | null | undefined): T | null {
-  if (!value) return null
-  return Array.isArray(value) ? value[0] || null : value
-}
-
-type MessageActivityRow = {
-  id: string
-  deal_id: string
-  sender_id: string | null
-  content: string | null
-  created_at: string
-}
-
-async function hydrateMessageActivity(admin: any, rows: MessageActivityRow[]) {
-  const senderIds = Array.from(new Set(rows.map((row) => row.sender_id).filter(Boolean))) as string[]
-
-  if (!senderIds.length) {
-    return rows.map((row) => ({
-      ...row,
-      sender_name: 'teammate',
-    }))
-  }
-
-  const [{ data: users }, { data: brands }, { data: creators }] = await Promise.all([
-    admin.from('users').select('id, email').in('id', senderIds),
-    admin.from('brands').select('user_id, company_name').in('user_id', senderIds),
-    admin.from('creators').select('user_id, display_name').in('user_id', senderIds),
+  const [userRows, brandRows, creatorRows] = await Promise.all([
+    db.select({ id: userTable.id, name: userTable.name, email: userTable.email }).from(userTable).where(inArray(userTable.id, uniqueIds)),
+    db.select({ userId: brands.userId, companyName: brands.companyName }).from(brands).where(inArray(brands.userId, uniqueIds)),
+    db.select({ userId: creators.userId, displayName: creators.displayName }).from(creators).where(inArray(creators.userId, uniqueIds)),
   ])
 
-  const nameByUserId = new Map<string, string>()
-
-  for (const user of users || []) {
-    if (user?.id) nameByUserId.set(user.id, user.email?.split('@')[0] || 'teammate')
+  for (const row of userRows) {
+    map.set(row.id, row.name || row.email.split('@')[0] || 'Teammate')
   }
-  for (const brand of brands || []) {
-    if (brand?.user_id && brand.company_name) nameByUserId.set(brand.user_id, brand.company_name)
+  for (const row of brandRows) {
+    if (row.companyName) map.set(row.userId, row.companyName)
   }
-  for (const creator of creators || []) {
-    if (creator?.user_id && creator.display_name) nameByUserId.set(creator.user_id, creator.display_name)
+  for (const row of creatorRows) {
+    if (row.displayName) map.set(row.userId, row.displayName)
   }
 
-  return rows.map((row) => ({
-    ...row,
-    sender_name: row.sender_id ? (nameByUserId.get(row.sender_id) || 'teammate') : 'teammate',
-  }))
-}
-
-async function getAuthContext(request: NextRequest) {
-  const authHeader = request.headers.get('authorization') || ''
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
-  if (!token) return { error: 'Missing auth token.', status: 401 as const }
-
-  const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-  const anonKey = getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
-  const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-
-  const authClient = createClient(url, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-  const admin = createClient(url, serviceRoleKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-
-  const { data: authData, error: authError } = await authClient.auth.getUser(token)
-  if (authError || !authData.user) {
-    return { error: 'Not authenticated.', status: 401 as const }
-  }
-
-  const user = authData.user
-
-  const [{ data: userRow }, { data: brandRow }, { data: creatorRow }] = await Promise.all([
-    admin.from('users').select('role').eq('id', user.id).maybeSingle(),
-    admin.from('brands').select('id, user_id, company_name').eq('user_id', user.id).maybeSingle(),
-    admin
-      .from('creators')
-      .select('id, user_id, display_name, avatar_url, niche, skills, creator_tags(tag), creator_socials(platform)')
-      .eq('user_id', user.id)
-      .maybeSingle(),
-  ])
-
-  // Treat DB role as authoritative; metadata can be stale during role switches/testing.
-  let role = normalizeRole(userRow?.role) || normalizeRole(user.user_metadata?.role)
-  if (!role) {
-    if (brandRow?.id && !creatorRow?.id) role = 'brand'
-    else if (creatorRow?.id && !brandRow?.id) role = 'creator'
-    else role = 'creator'
-  }
-
-  return {
-    admin,
-    user,
-    role,
-    brand: brandRow,
-    creator: creatorRow,
-  }
+  return map
 }
 
 export async function GET(request: NextRequest) {
   try {
-    const auth = await getAuthContext(request)
-    if ('error' in auth) {
-      return NextResponse.json({ error: auth.error }, { status: auth.status })
-    }
+    const currentUser = await requireUser(request.headers)
 
-    const monthStart = startOfMonthIso()
-    const fallbackName =
-      auth.user.user_metadata?.full_name ||
-      auth.user.email?.split('@')[0] ||
-      'there'
+    const [[dbUser], [brandRow], [creatorRow], notifRows] = await Promise.all([
+      db.select({ id: userTable.id, role: userTable.role, name: userTable.name, email: userTable.email, image: userTable.image }).from(userTable).where(eq(userTable.id, currentUser.id)).limit(1),
+      db.select({ id: brands.id, userId: brands.userId, companyName: brands.companyName, logoUrl: brands.logoUrl }).from(brands).where(eq(brands.userId, currentUser.id)).limit(1),
+      db.select({
+        id: creators.id,
+        userId: creators.userId,
+        displayName: creators.displayName,
+        handle: creators.handle,
+        avatarUrl: creators.avatarUrl,
+        niche: creators.niche,
+        skills: creators.skills,
+      }).from(creators).where(eq(creators.userId, currentUser.id)).limit(1),
+      db
+        .select({
+          id: notifications.id,
+          type: notifications.type,
+          content: notifications.content,
+          createdAt: notifications.createdAt,
+          linkUrl: notifications.linkUrl,
+        })
+        .from(notifications)
+        .where(eq(notifications.userId, currentUser.id))
+        .orderBy(desc(notifications.createdAt))
+        .limit(20),
+    ])
 
-    const welcomeName = auth.role === 'brand'
-      ? auth.brand?.company_name || fallbackName
-      : auth.creator?.display_name || fallbackName
+    const role = dbUser?.role === 'brand' || (!dbUser?.role && brandRow && !creatorRow) ? 'brand' : 'creator'
+    const fallbackName = dbUser?.name || currentUser.name || currentUser.email.split('@')[0] || 'there'
+    const welcomeName =
+      role === 'brand'
+        ? brandRow?.companyName || fallbackName
+        : creatorRow?.displayName || fallbackName
 
-    const { data: notifications } = await auth.admin
-      .from('notifications')
-      .select('id, type, content, created_at, link_url')
-      .eq('user_id', auth.user.id)
-      .order('created_at', { ascending: false })
-      .limit(20)
+    const monthStart = startOfMonth()
 
-    if (auth.role === 'creator') {
-      if (!auth.creator?.id) {
+    if (role === 'creator') {
+      if (!creatorRow?.id) {
         return NextResponse.json({
           role: 'creator',
           welcomeName,
+          handle: null,
+          avatarUrl: dbUser?.image || null,
           creator: {
             activeDeals: { count: 0, items: [] },
             applications: { count: 0, items: [] },
             opportunities: { count: 0, items: [] },
             earnings: { total: 0, thisMonth: 0, pending: 0 },
-            activity: (notifications || []).slice(0, 5).map((item) => ({
-              id: `notification-${item.id}`,
-              type: 'notification',
-              title: 'Notification',
-              description: item.content || 'New update',
-              created_at: item.created_at,
-              href: item.link_url || '/notifications',
-            } satisfies ActivityItem)),
+            activity: notifRows.slice(0, 5).map(
+              (item): ActivityItem => ({
+                id: `notification-${item.id}`,
+                type: 'notification',
+                title: 'Notification',
+                description: item.content || 'New update',
+                created_at: item.createdAt.toISOString(),
+                href: item.linkUrl || '/notifications',
+              })
+            ),
           },
         })
       }
 
-      const creatorId = auth.creator.id
+      const creatorId = creatorRow.id
 
-      const [{ data: deals }, { data: applications }, { data: openJobs }] = await Promise.all([
-        auth.admin
-          .from('deals')
-          .select('id, status, budget, amount, created_at, jobs(id, title), brands(company_name)')
-          .eq('creator_id', creatorId)
-          .order('created_at', { ascending: false })
+      const [dealRows, applicationRows, openJobRows, tagRows, socialRows] = await Promise.all([
+        db
+          .select({
+            id: deals.id,
+            status: deals.status,
+            budget: deals.budget,
+            amount: deals.amount,
+            createdAt: deals.createdAt,
+            jobTitle: jobs.title,
+            brandName: brands.companyName,
+          })
+          .from(deals)
+          .leftJoin(jobs, eq(deals.jobId, jobs.id))
+          .leftJoin(brands, eq(deals.brandId, brands.id))
+          .where(eq(deals.creatorId, creatorId))
+          .orderBy(desc(deals.createdAt))
           .limit(40),
-        auth.admin
-          .from('applications')
-          .select('id, status, created_at, job_id, jobs(id, title, brands(company_name))')
-          .eq('creator_id', creatorId)
-          .order('created_at', { ascending: false })
+        db
+          .select({
+            id: applications.id,
+            status: applications.status,
+            createdAt: applications.createdAt,
+            jobId: applications.jobId,
+            jobTitle: jobs.title,
+            brandName: brands.companyName,
+          })
+          .from(applications)
+          .leftJoin(jobs, eq(applications.jobId, jobs.id))
+          .leftJoin(brands, eq(jobs.brandId, brands.id))
+          .where(eq(applications.creatorId, creatorId))
+          .orderBy(desc(applications.createdAt))
           .limit(30),
-        auth.admin
-          .from('jobs')
-          .select('id, title, status, budget_range, timeline, platforms, category, created_at, brands(company_name)')
-          .eq('status', 'open')
-          .order('created_at', { ascending: false })
+        db
+          .select({
+            id: jobs.id,
+            title: jobs.title,
+            status: jobs.status,
+            budgetRange: jobs.budgetRange,
+            timeline: jobs.timeline,
+            platforms: jobs.platforms,
+            category: jobs.category,
+            createdAt: jobs.createdAt,
+            brandName: brands.companyName,
+          })
+          .from(jobs)
+          .leftJoin(brands, eq(jobs.brandId, brands.id))
+          .where(eq(jobs.status, 'open'))
+          .orderBy(desc(jobs.createdAt))
           .limit(40),
+        db.select({ tag: creatorTags.tag }).from(creatorTags).where(eq(creatorTags.creatorId, creatorId)),
+        db.select({ platform: creatorSocials.platform }).from(creatorSocials).where(eq(creatorSocials.creatorId, creatorId)),
       ])
 
-      const dealRows = deals || []
-      const applicationRows = applications || []
-      const openJobRows = openJobs || []
-
       const profileTokens = new Set<string>()
-      const skillValues = Array.isArray(auth.creator.skills) ? auth.creator.skills : []
-      skillValues.forEach((skill) => {
-        if (typeof skill === 'string' && skill.trim()) profileTokens.add(skill.toLowerCase().trim())
-      })
-      if (typeof auth.creator.niche === 'string' && auth.creator.niche.trim()) {
-        profileTokens.add(auth.creator.niche.toLowerCase().trim())
+      for (const skill of creatorRow.skills || []) {
+        if (skill?.trim()) profileTokens.add(skill.toLowerCase().trim())
       }
-      const tagValues = Array.isArray(auth.creator.creator_tags) ? auth.creator.creator_tags : []
-      tagValues.forEach((tagRow) => {
-        const tag = typeof tagRow?.tag === 'string' ? tagRow.tag : ''
-        if (!tag) return
-        if (tag.startsWith('niche:')) profileTokens.add(tag.replace('niche:', '').trim().toLowerCase())
-        if (tag.startsWith('skill:')) profileTokens.add(tag.replace('skill:', '').trim().toLowerCase())
-      })
-      const socialValues = Array.isArray(auth.creator.creator_socials) ? auth.creator.creator_socials : []
-      socialValues.forEach((socialRow) => {
-        const platform = typeof socialRow?.platform === 'string' ? socialRow.platform : ''
-        if (platform) profileTokens.add(platform.toLowerCase().trim())
-      })
+      if (creatorRow.niche?.trim()) profileTokens.add(creatorRow.niche.toLowerCase().trim())
+      for (const t of tagRows) {
+        if (t.tag.startsWith('niche:')) profileTokens.add(t.tag.replace('niche:', '').trim().toLowerCase())
+        if (t.tag.startsWith('skill:')) profileTokens.add(t.tag.replace('skill:', '').trim().toLowerCase())
+      }
+      for (const s of socialRows) {
+        if (s.platform) profileTokens.add(s.platform.toLowerCase().trim())
+      }
 
       const scoredOpportunities = openJobRows
         .map((job) => {
-          const haystack = [
-            typeof job.title === 'string' ? job.title : '',
-            typeof job.category === 'string' ? job.category : '',
-            ...(Array.isArray(job.platforms) ? job.platforms.filter((p): p is string => typeof p === 'string') : []),
-          ].join(' ').toLowerCase()
-
+          const haystack = [job.title || '', job.category || '', ...(job.platforms || [])].join(' ').toLowerCase()
           let score = 0
           profileTokens.forEach((token) => {
             if (token && haystack.includes(token)) score += 1
           })
-
           return { job, score }
         })
         .sort((a, b) => b.score - a.score)
         .slice(0, 5)
         .map((item) => item.job)
 
-      const creatorDeals = dealRows
-        .filter((deal) => isActiveDealStatus(String(deal.status || '')))
-        .slice(0, 5)
-        .map((deal) => {
-          const job = relationOne(deal.jobs)
-          const brand = relationOne(deal.brands)
-          return {
-            id: deal.id,
-            title: job?.title || 'Untitled deal',
-            brandName: brand?.company_name || 'Brand',
-            status: deal.status,
-            value: deal.budget ?? deal.amount ?? null,
-          }
-        })
+      const activeDealsList = dealRows.filter((deal) => isActiveDealStatus(deal.status))
+      const creatorDeals = activeDealsList.slice(0, 5).map((deal) => ({
+        id: deal.id,
+        title: deal.jobTitle || 'Untitled deal',
+        brandName: deal.brandName || 'Brand',
+        status: deal.status,
+        value: deal.budget ?? deal.amount ?? null,
+      }))
 
-      const creatorApplications = applicationRows.slice(0, 5).map((application) => {
-        const job = relationOne(application.jobs)
-        const brand = relationOne(job?.brands)
+      const creatorApplications = applicationRows.slice(0, 5).map((app) => ({
+        id: app.id,
+        jobId: app.jobId,
+        jobTitle: app.jobTitle || 'Untitled brief',
+        brandName: app.brandName || 'Brand',
+        appliedAt: app.createdAt.toISOString(),
+        status: app.status,
+      }))
 
-        return {
-          id: application.id,
-          jobId: application.job_id,
-          jobTitle: job?.title || 'Untitled brief',
-          brandName: brand?.company_name || 'Brand',
-          appliedAt: application.created_at,
-          status: application.status,
-        }
-      })
+      const creatorOpportunities = scoredOpportunities.map((job) => ({
+        id: job.id,
+        title: job.title,
+        brandName: job.brandName || 'Brand',
+        budgetRange: job.budgetRange,
+        timeline: job.timeline,
+      }))
 
-      const creatorOpportunities = scoredOpportunities.map((job) => {
-        const brand = relationOne(job.brands)
+      const totalEarned = dealRows.reduce(
+        (sum, deal) => (isSettledStatus(deal.status) ? sum + asMoney(deal.budget ?? deal.amount) : sum),
+        0
+      )
+      const earnedThisMonth = dealRows.reduce(
+        (sum, deal) =>
+          isSettledStatus(deal.status) && deal.createdAt >= monthStart
+            ? sum + asMoney(deal.budget ?? deal.amount)
+            : sum,
+        0
+      )
+      const pendingPayment = dealRows.reduce(
+        (sum, deal) => (isPendingStatus(deal.status) ? sum + asMoney(deal.budget ?? deal.amount) : sum),
+        0
+      )
 
-        return {
-          id: job.id,
-          title: job.title,
-          brandName: brand?.company_name || 'Brand',
-          budgetRange: job.budget_range,
-          timeline: job.timeline,
-        }
-      })
+      const dealIds = dealRows.map((d) => d.id)
+      const recentMessages = dealIds.length
+        ? await db
+            .select({
+              id: messages.id,
+              dealId: messages.dealId,
+              senderId: messages.senderId,
+              content: messages.content,
+              createdAt: messages.createdAt,
+            })
+            .from(messages)
+            .where(inArray(messages.dealId, dealIds))
+            .orderBy(desc(messages.createdAt))
+            .limit(15)
+        : []
 
-      const totalEarned = dealRows.reduce((sum, deal) => {
-        if (!isSettledStatus(String(deal.status || ''))) return sum
-        return sum + asMoney(deal.budget ?? deal.amount)
-      }, 0)
-
-      const earnedThisMonth = dealRows.reduce((sum, deal) => {
-        if (!isSettledStatus(String(deal.status || ''))) return sum
-        if (String(deal.created_at || '') < monthStart) return sum
-        return sum + asMoney(deal.budget ?? deal.amount)
-      }, 0)
-
-      const pendingPayment = dealRows.reduce((sum, deal) => {
-        if (!isPendingStatus(String(deal.status || ''))) return sum
-        return sum + asMoney(deal.budget ?? deal.amount)
-      }, 0)
-
-      const dealIds = dealRows.map((deal) => deal.id)
-      const { data: messageRows } = dealIds.length
-        ? await auth.admin
-          .from('messages')
-          .select('id, deal_id, sender_id, content, created_at')
-          .in('deal_id', dealIds)
-          .order('created_at', { ascending: false })
-          .limit(20)
-        : { data: [] as MessageActivityRow[] }
-
-      const messages = await hydrateMessageActivity(auth.admin, (messageRows || []) as MessageActivityRow[])
+      const senderNames = await resolveSenderNames(recentMessages.map((m) => m.senderId))
 
       const activity: ActivityItem[] = [
-        ...(dealRows.slice(0, 8).map((deal) => {
-          const job = relationOne(deal.jobs)
-          const brand = relationOne(deal.brands)
-
-          return {
+        ...dealRows.slice(0, 8).map(
+          (deal): ActivityItem => ({
             id: `deal-${deal.id}`,
             type: 'deal',
-            title: `Deal ${String(deal.status || 'updated').replace(/_/g, ' ')}`,
-            description: `${job?.title || 'Untitled deal'} · ${brand?.company_name || 'Brand'}`,
-            created_at: deal.created_at,
+            title: `Deal ${deal.status.replace(/_/g, ' ')}`,
+            description: `${deal.jobTitle || 'Untitled deal'} · ${deal.brandName || 'Brand'}`,
+            created_at: deal.createdAt.toISOString(),
             href: `/deals/${deal.id}`,
-          } satisfies ActivityItem
-        })),
-        ...(messages || []).map((msg) => ({
-          id: `message-${msg.id}`,
-          type: 'message',
-          title: `New message from ${msg.sender_name || 'teammate'}`,
-          description: (msg.content || 'New message').slice(0, 90),
-          created_at: msg.created_at,
-          href: `/deals/${msg.deal_id}`,
-        }) satisfies ActivityItem),
-        ...((notifications || []).map((item) => ({
-          id: `notification-${item.id}`,
-          type: 'notification',
-          title: 'Notification',
-          description: item.content || 'New update',
-          created_at: item.created_at,
-          href: item.link_url || '/notifications',
-        }) satisfies ActivityItem)),
+          })
+        ),
+        ...recentMessages.map(
+          (msg): ActivityItem => ({
+            id: `message-${msg.id}`,
+            type: 'message',
+            title: `New message from ${senderNames.get(msg.senderId) || 'Teammate'}`,
+            description: msg.content.slice(0, 90),
+            created_at: msg.createdAt.toISOString(),
+            href: `/messages/${msg.dealId}`,
+          })
+        ),
+        ...notifRows.map(
+          (item): ActivityItem => ({
+            id: `notification-${item.id}`,
+            type: 'notification',
+            title: 'Notification',
+            description: item.content || 'New update',
+            created_at: item.createdAt.toISOString(),
+            href: item.linkUrl || '/notifications',
+          })
+        ),
       ]
         .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-        .slice(0, 5)
+        .slice(0, 6)
 
       return NextResponse.json({
         role: 'creator',
         welcomeName,
+        handle: creatorRow.handle || null,
+        avatarUrl: creatorRow.avatarUrl || dbUser?.image || null,
         creator: {
-          activeDeals: { count: creatorDeals.length, items: creatorDeals },
+          activeDeals: { count: activeDealsList.length, items: creatorDeals },
           applications: { count: applicationRows.length, items: creatorApplications },
           opportunities: { count: creatorOpportunities.length, items: creatorOpportunities },
           earnings: {
@@ -381,172 +346,193 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    if (!auth.brand?.id) {
+    // Brand role
+    if (!brandRow?.id) {
       return NextResponse.json({
         role: 'brand',
         welcomeName,
+        handle: null,
+        avatarUrl: dbUser?.image || null,
         brand: {
           activeBriefs: { count: 0, items: [] },
           applicationsToReview: { count: 0, items: [] },
           spend: { total: 0, thisMonth: 0 },
-          activity: (notifications || []).slice(0, 5).map((item) => ({
-            id: `notification-${item.id}`,
-            type: 'notification',
-            title: 'Notification',
-            description: item.content || 'New update',
-            created_at: item.created_at,
-            href: item.link_url || '/notifications',
-          } satisfies ActivityItem)),
+          activity: notifRows.slice(0, 5).map(
+            (item): ActivityItem => ({
+              id: `notification-${item.id}`,
+              type: 'notification',
+              title: 'Notification',
+              description: item.content || 'New update',
+              created_at: item.createdAt.toISOString(),
+              href: item.linkUrl || '/notifications',
+            })
+          ),
         },
       })
     }
 
-    const brandId = auth.brand.id
+    const brandId = brandRow.id
 
-    const [{ data: jobs }, { data: deals }] = await Promise.all([
-      auth.admin
-        .from('jobs')
-        .select('id, title, status, created_at, applications(id)')
-        .eq('brand_id', brandId)
-        .order('created_at', { ascending: false })
+    const [jobRows, dealRows] = await Promise.all([
+      db
+        .select({
+          id: jobs.id,
+          title: jobs.title,
+          status: jobs.status,
+          createdAt: jobs.createdAt,
+        })
+        .from(jobs)
+        .where(eq(jobs.brandId, brandId))
+        .orderBy(desc(jobs.createdAt))
         .limit(40),
-      auth.admin
-        .from('deals')
-        .select('id, status, budget, amount, created_at, jobs(id, title), creators(id, display_name, avatar_url)')
-        .eq('brand_id', brandId)
-        .order('created_at', { ascending: false })
+      db
+        .select({
+          id: deals.id,
+          status: deals.status,
+          budget: deals.budget,
+          amount: deals.amount,
+          createdAt: deals.createdAt,
+          jobTitle: jobs.title,
+          creatorName: creators.displayName,
+        })
+        .from(deals)
+        .leftJoin(jobs, eq(deals.jobId, jobs.id))
+        .leftJoin(creators, eq(deals.creatorId, creators.id))
+        .where(eq(deals.brandId, brandId))
+        .orderBy(desc(deals.createdAt))
         .limit(40),
     ])
 
-    const jobRows = jobs || []
-    const dealRows = deals || []
-    const jobIds = jobRows.map((job) => job.id)
+    const jobIds = jobRows.map((j) => j.id)
+    const appRows = jobIds.length
+      ? await db
+          .select({
+            id: applications.id,
+            status: applications.status,
+            message: applications.message,
+            createdAt: applications.createdAt,
+            jobId: applications.jobId,
+            creatorId: applications.creatorId,
+            creatorName: creators.displayName,
+            creatorAvatar: creators.avatarUrl,
+            jobTitle: jobs.title,
+          })
+          .from(applications)
+          .leftJoin(creators, eq(applications.creatorId, creators.id))
+          .leftJoin(jobs, eq(applications.jobId, jobs.id))
+          .where(inArray(applications.jobId, jobIds))
+          .orderBy(desc(applications.createdAt))
+          .limit(60)
+      : []
 
-    const { data: applications } = jobIds.length
-      ? await auth.admin
-        .from('applications')
-        .select('id, status, message, created_at, job_id, creator_id, creators(id, display_name, avatar_url), jobs(id, title)')
-        .in('job_id', jobIds)
-        .order('created_at', { ascending: false })
-        .limit(40)
-      : {
-        data: [] as Array<{
-          id: string
-          status: string
-          message: string | null
-          created_at: string
-          job_id: string
-          creator_id: string
-          creators: { id: string; display_name: string; avatar_url: string | null } | null
-          jobs: { id: string; title: string } | null
-        }>,
-      }
+    const appCountByJobId = new Map<string, number>()
+    for (const app of appRows) {
+      appCountByJobId.set(app.jobId, (appCountByJobId.get(app.jobId) || 0) + 1)
+    }
 
-    const brandJobs = jobRows
-      .filter((job) => ['open', 'filled'].includes(String(job.status || '')))
-      .slice(0, 5)
-      .map((job) => ({
-        id: job.id,
-        title: job.title,
-        status: job.status,
-        applicationCount: Array.isArray(job.applications) ? job.applications.length : 0,
-      }))
+    const activeJobs = jobRows.filter((j) => ['open', 'filled'].includes(j.status))
+    const brandJobs = activeJobs.slice(0, 5).map((job) => ({
+      id: job.id,
+      title: job.title,
+      status: job.status,
+      applicationCount: appCountByJobId.get(job.id) || 0,
+    }))
 
-    const reviewItems = (applications || [])
-      .filter((application) => String(application.status || '') === 'pending')
-      .slice(0, 5)
-      .map((application) => {
-        const creator = relationOne(application.creators)
-        const job = relationOne(application.jobs)
+    const pendingApps = appRows.filter((a) => a.status === 'pending')
+    const reviewItems = pendingApps.slice(0, 5).map((app) => ({
+      id: app.id,
+      jobId: app.jobId,
+      creatorId: app.creatorId,
+      creatorName: app.creatorName || 'Creator',
+      creatorAvatar: app.creatorAvatar || null,
+      jobTitle: app.jobTitle || 'Untitled brief',
+      pitchSnippet: (app.message || '').slice(0, 120),
+    }))
 
-        return {
-          id: application.id,
-          jobId: application.job_id,
-          creatorId: application.creator_id,
-          creatorName: creator?.display_name || 'Creator',
-          creatorAvatar: creator?.avatar_url || null,
-          jobTitle: job?.title || 'Untitled brief',
-          pitchSnippet: (application.message || '').slice(0, 120),
-        }
-      })
+    const totalSpent = dealRows.reduce(
+      (sum, deal) => (isSettledStatus(deal.status) ? sum + asMoney(deal.budget ?? deal.amount) : sum),
+      0
+    )
+    const spentThisMonth = dealRows.reduce(
+      (sum, deal) =>
+        isSettledStatus(deal.status) && deal.createdAt >= monthStart
+          ? sum + asMoney(deal.budget ?? deal.amount)
+          : sum,
+      0
+    )
 
-    const totalSpent = dealRows.reduce((sum, deal) => {
-      if (!isSettledStatus(String(deal.status || ''))) return sum
-      return sum + asMoney(deal.budget ?? deal.amount)
-    }, 0)
+    const dealIds = dealRows.map((d) => d.id)
+    const recentMessages = dealIds.length
+      ? await db
+          .select({
+            id: messages.id,
+            dealId: messages.dealId,
+            senderId: messages.senderId,
+            content: messages.content,
+            createdAt: messages.createdAt,
+          })
+          .from(messages)
+          .where(inArray(messages.dealId, dealIds))
+          .orderBy(desc(messages.createdAt))
+          .limit(15)
+      : []
 
-    const spentThisMonth = dealRows.reduce((sum, deal) => {
-      if (!isSettledStatus(String(deal.status || ''))) return sum
-      if (String(deal.created_at || '') < monthStart) return sum
-      return sum + asMoney(deal.budget ?? deal.amount)
-    }, 0)
-
-    const dealIds = dealRows.map((deal) => deal.id)
-    const { data: messageRows } = dealIds.length
-      ? await auth.admin
-        .from('messages')
-        .select('id, deal_id, sender_id, content, created_at')
-        .in('deal_id', dealIds)
-        .order('created_at', { ascending: false })
-        .limit(20)
-      : { data: [] as MessageActivityRow[] }
-
-    const messages = await hydrateMessageActivity(auth.admin, (messageRows || []) as MessageActivityRow[])
+    const senderNames = await resolveSenderNames(recentMessages.map((m) => m.senderId))
 
     const activity: ActivityItem[] = [
-      ...(dealRows.slice(0, 8).map((deal) => {
-        const job = relationOne(deal.jobs)
-        const creator = relationOne(deal.creators)
-
-        return {
+      ...dealRows.slice(0, 8).map(
+        (deal): ActivityItem => ({
           id: `deal-${deal.id}`,
           type: 'deal',
-          title: `Deal ${String(deal.status || 'updated').replace(/_/g, ' ')}`,
-          description: `${job?.title || 'Untitled deal'} · ${creator?.display_name || 'Creator'}`,
-          created_at: deal.created_at,
+          title: `Deal ${deal.status.replace(/_/g, ' ')}`,
+          description: `${deal.jobTitle || 'Untitled deal'} · ${deal.creatorName || 'Creator'}`,
+          created_at: deal.createdAt.toISOString(),
           href: `/deals/${deal.id}`,
-        } satisfies ActivityItem
-      })),
-      ...((applications || []).slice(0, 8).map((application) => {
-        const creator = relationOne(application.creators)
-        const job = relationOne(application.jobs)
-
-        return {
-          id: `application-${application.id}`,
+        })
+      ),
+      ...appRows.slice(0, 8).map(
+        (app): ActivityItem => ({
+          id: `application-${app.id}`,
           type: 'application',
           title: 'New application',
-          description: `${creator?.display_name || 'Creator'} · ${job?.title || 'Untitled brief'}`,
-          created_at: application.created_at,
-          href: `/jobs/${application.job_id}/manage`,
-        } satisfies ActivityItem
-      })),
-      ...(messages || []).map((msg) => ({
-        id: `message-${msg.id}`,
-        type: 'message',
-        title: `New message from ${msg.sender_name || 'teammate'}`,
-        description: (msg.content || 'New message').slice(0, 90),
-        created_at: msg.created_at,
-        href: `/deals/${msg.deal_id}`,
-      }) satisfies ActivityItem),
-      ...((notifications || []).map((item) => ({
-        id: `notification-${item.id}`,
-        type: 'notification',
-        title: 'Notification',
-        description: item.content || 'New update',
-        created_at: item.created_at,
-        href: item.link_url || '/notifications',
-      }) satisfies ActivityItem)),
+          description: `${app.creatorName || 'Creator'} · ${app.jobTitle || 'Untitled brief'}`,
+          created_at: app.createdAt.toISOString(),
+          href: `/jobs/${app.jobId}/manage`,
+        })
+      ),
+      ...recentMessages.map(
+        (msg): ActivityItem => ({
+          id: `message-${msg.id}`,
+          type: 'message',
+          title: `New message from ${senderNames.get(msg.senderId) || 'Teammate'}`,
+          description: msg.content.slice(0, 90),
+          created_at: msg.createdAt.toISOString(),
+          href: `/messages/${msg.dealId}`,
+        })
+      ),
+      ...notifRows.map(
+        (item): ActivityItem => ({
+          id: `notification-${item.id}`,
+          type: 'notification',
+          title: 'Notification',
+          description: item.content || 'New update',
+          created_at: item.createdAt.toISOString(),
+          href: item.linkUrl || '/notifications',
+        })
+      ),
     ]
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .slice(0, 5)
+      .slice(0, 6)
 
     return NextResponse.json({
       role: 'brand',
       welcomeName,
+      handle: null,
+      avatarUrl: brandRow.logoUrl || dbUser?.image || null,
       brand: {
-        activeBriefs: { count: brandJobs.length, items: brandJobs },
+        activeBriefs: { count: activeJobs.length, items: brandJobs },
         applicationsToReview: {
-          count: (applications || []).filter((application) => String(application.status || '') === 'pending').length,
+          count: pendingApps.length,
           items: reviewItems,
         },
         spend: {
@@ -557,6 +543,9 @@ export async function GET(request: NextRequest) {
       },
     })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not load dashboard.'
     return NextResponse.json({ error: message }, { status: 500 })
   }

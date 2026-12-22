@@ -1,96 +1,107 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { desc, eq, inArray } from 'drizzle-orm'
+import { brands, creators, db, deals, jobs, messages } from '@/db'
+import { requireUser, UnauthorizedError } from '@/lib/session'
 
 export const runtime = 'nodejs'
 
-type Role = 'brand' | 'creator'
-
-function getEnv(name: string) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
-
-async function getAuthContext(request: NextRequest) {
-  const authHeader = request.headers.get('authorization') || ''
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
-  if (!token) return { error: 'Missing auth token.', status: 401 as const }
-
-  const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-  const anonKey = getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
-  const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-
-  const authClient = createClient(url, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-  const admin = createClient(url, serviceRoleKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-
-  const { data: authData, error: authError } = await authClient.auth.getUser(token)
-  if (authError || !authData.user) {
-    return { error: 'Not authenticated.', status: 401 as const }
-  }
-
-  const user = authData.user
-  const [{ data: brandRow }, { data: creatorRow }, { data: userRow }] = await Promise.all([
-    admin.from('brands').select('id').eq('user_id', user.id).maybeSingle(),
-    admin.from('creators').select('id').eq('user_id', user.id).maybeSingle(),
-    admin.from('users').select('role').eq('id', user.id).maybeSingle(),
-  ])
-
-  let role = (user.user_metadata?.role as Role | undefined) || (userRow?.role as Role | undefined)
-  if (!role) {
-    if (brandRow?.id && !creatorRow?.id) role = 'brand'
-    else role = 'creator'
-  }
-
-  return {
-    admin,
-    user,
-    role,
-    brandId: brandRow?.id || null,
-    creatorId: creatorRow?.id || null,
-  }
-}
-
 export async function GET(request: NextRequest) {
   try {
-    const auth = await getAuthContext(request)
-    if ('error' in auth) {
-      return NextResponse.json({ error: auth.error }, { status: auth.status })
-    }
+    const currentUser = await requireUser(request.headers)
 
-    const isBrand = auth.role === 'brand'
-    const profileId = isBrand ? auth.brandId : auth.creatorId
+    const [[brandRow], [creatorRow]] = await Promise.all([
+      db.select({ id: brands.id }).from(brands).where(eq(brands.userId, currentUser.id)).limit(1),
+      db.select({ id: creators.id }).from(creators).where(eq(creators.userId, currentUser.id)).limit(1),
+    ])
+
+    const role = currentUser.role === 'brand' || (brandRow && !creatorRow) ? 'brand' : 'creator'
+    const isBrand = role === 'brand'
+    const profileId = isBrand ? brandRow?.id : creatorRow?.id
 
     if (!profileId) {
-      return NextResponse.json({ deals: [], role: auth.role })
+      return NextResponse.json({ deals: [], role })
     }
 
-    const query = auth.admin
-      .from('deals')
-      .select('id, job_id, brand_id, creator_id, status, budget, amount, created_at, jobs(title), brands(company_name), creators(display_name)')
-      .order('created_at', { ascending: false })
+    const rows = await db
+      .select({
+        id: deals.id,
+        job_id: deals.jobId,
+        brand_id: deals.brandId,
+        creator_id: deals.creatorId,
+        status: deals.status,
+        budget: deals.budget,
+        amount: deals.amount,
+        submitted_url: deals.submittedUrl,
+        submitted_notes: deals.submittedNotes,
+        created_at: deals.createdAt,
+        updated_at: deals.updatedAt,
+        job_title: jobs.title,
+        brand_company_name: brands.companyName,
+        brand_logo_url: brands.logoUrl,
+        creator_display_name: creators.displayName,
+        creator_avatar_url: creators.avatarUrl,
+      })
+      .from(deals)
+      .leftJoin(jobs, eq(deals.jobId, jobs.id))
+      .leftJoin(brands, eq(deals.brandId, brands.id))
+      .leftJoin(creators, eq(deals.creatorId, creators.id))
+      .where(isBrand ? eq(deals.brandId, profileId) : eq(deals.creatorId, profileId))
+      .orderBy(desc(deals.updatedAt))
 
-    const scopedQuery = isBrand
-      ? query.eq('brand_id', profileId)
-      : query.eq('creator_id', profileId)
+    const dealIds = rows.map((r) => r.id)
+    const latestMsgByDeal = new Map<string, { content: string; created_at: string }>()
 
-    const { data, error } = await scopedQuery
+    if (dealIds.length > 0) {
+      const msgRows = await db
+        .select({
+          dealId: messages.dealId,
+          content: messages.content,
+          createdAt: messages.createdAt,
+        })
+        .from(messages)
+        .where(inArray(messages.dealId, dealIds))
+        .orderBy(desc(messages.createdAt))
+        .limit(300)
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 })
+      for (const m of msgRows) {
+        if (!latestMsgByDeal.has(m.dealId)) {
+          latestMsgByDeal.set(m.dealId, {
+            content: m.content,
+            created_at: m.createdAt.toISOString(),
+          })
+        }
+      }
     }
 
     return NextResponse.json({
-      role: auth.role,
-      deals: (data || []).map((deal) => ({
-        ...deal,
-        value: deal.budget ?? deal.amount ?? null,
+      role,
+      deals: rows.map((row) => ({
+        id: row.id,
+        job_id: row.job_id,
+        brand_id: row.brand_id,
+        creator_id: row.creator_id,
+        status: row.status,
+        budget: row.budget,
+        amount: row.amount,
+        value: row.budget ?? row.amount ?? null,
+        submitted_url: row.submitted_url,
+        submitted_notes: row.submitted_notes,
+        created_at: row.created_at.toISOString(),
+        updated_at: row.updated_at.toISOString(),
+        jobs: row.job_title ? { title: row.job_title } : null,
+        brands: row.brand_company_name
+          ? { company_name: row.brand_company_name, logo_url: row.brand_logo_url }
+          : null,
+        creators: row.creator_display_name
+          ? { display_name: row.creator_display_name, avatar_url: row.creator_avatar_url }
+          : null,
+        last_message: latestMsgByDeal.get(row.id) || null,
       })),
     })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not fetch deals.'
     return NextResponse.json({ error: message }, { status: 500 })
   }

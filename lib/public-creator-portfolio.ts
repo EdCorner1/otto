@@ -1,11 +1,24 @@
-import { createClient } from '@supabase/supabase-js'
+import { asc, desc, eq, ilike } from 'drizzle-orm'
+import {
+  creatorFunFacts,
+  creatorRateCards,
+  creators,
+  creatorSocials,
+  creatorTags,
+  db,
+  hasDatabaseUrl,
+  portfolioItems,
+} from '@/db'
 import { inferPortfolioCategory, isCloudflareStreamUrl, type PortfolioCategory } from '@/lib/portfolio-media'
-import { extractCloudflareMediaId, buildCloudflareThumbnailUrl } from '@/lib/cloudflare-media'
+import { extractCloudflareMediaId } from '@/lib/cloudflare-media'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
+export function getCloudflareStreamSubdomain(): string {
+  return (
+    process.env.NEXT_PUBLIC_CLOUDFLARE_STREAM_SUBDOMAIN ||
+    process.env.CLOUDFLARE_STREAM_SUBDOMAIN ||
+    'customer-ptaqr8qc63pdtfzg'
+  )
+}
 
 export interface PublicPortfolioSocial {
   platform: string
@@ -49,6 +62,7 @@ export interface PublicCreatorPortfolio {
   id: string
   handle: string
   fullName: string
+  headline?: string | null
   bio: string | null
   avatarUrl: string | null
   userId: string
@@ -92,29 +106,19 @@ export interface PublicCreatorPortfolio {
 
 type CreatorTagRow = { tag: string }
 type CreatorSocialRow = { platform: string; url: string }
-type CreatorRow = {
-  id: string
-  user_id: string
-  display_name: string | null
-  bio: string | null
-  avatar_url: string | null
-  availability: string | null
-  creator_tags?: CreatorTagRow[] | null
-  creator_socials?: CreatorSocialRow[] | null
-}
 
-type PortfolioItemRow = {
+type PortfolioItemLike = {
   id: string
   url: string | null
-  video_url?: string | null
+  videoUrl?: string | null
   title?: string | null
   type?: string | null
   platform?: string | null
   category?: string | null
   caption?: string | null
-  thumbnail_url?: string | null
-  created_at: string
-  sort_order?: number | null
+  thumbnailUrl?: string | null
+  createdAt: Date | string
+  sortOrder?: number | null
   views?: number | null
 }
 
@@ -127,7 +131,8 @@ function normalizePlatform(value: string | null | undefined) {
 }
 
 function parseCreatorMeta(tags: CreatorTagRow[]) {
-  const read = (prefix: string) => tags.find((t) => t.tag.startsWith(prefix))?.tag.replace(prefix, '').trim() || ''
+  const read = (prefix: string) =>
+    tags.find((t) => t.tag.startsWith(prefix))?.tag.replace(prefix, '').trim() || ''
 
   return {
     handle: read('handle:'),
@@ -142,8 +147,15 @@ function parseCreatorMeta(tags: CreatorTagRow[]) {
     reviews: tags
       .filter((t) => t.tag.startsWith('review:'))
       .map((t) => {
-        const parts = t.tag.replace('review:', '').split('|').map((part) => part.trim())
-        return { quote: parts[0] || '', reviewerName: parts[1] || 'Brand partner', reviewerTitle: parts[2] || null }
+        const parts = t.tag
+          .replace('review:', '')
+          .split('|')
+          .map((part) => part.trim())
+        return {
+          quote: parts[0] || '',
+          reviewerName: parts[1] || 'Brand partner',
+          reviewerTitle: parts[2] || null,
+        }
       })
       .filter((review) => review.quote),
     backgroundStyle: (() => {
@@ -153,11 +165,24 @@ function parseCreatorMeta(tags: CreatorTagRow[]) {
     featuredWork: tags
       .filter((t) => t.tag.startsWith('featured:'))
       .map((t) => {
-        const parts = t.tag.replace('featured:', '').split('|').map((part) => part.trim())
+        const parts = t.tag
+          .replace('featured:', '')
+          .split('|')
+          .map((part) => part.trim())
         if (parts.length >= 4) {
-          return { label: parts[0] || 'Featured', metric: parts[1] || null, title: parts[2] || '', note: parts[3] || null }
+          return {
+            label: parts[0] || 'Featured',
+            metric: parts[1] || null,
+            title: parts[2] || '',
+            note: parts[3] || null,
+          }
         }
-        return { label: parts[0] || 'Featured', metric: null, title: parts[1] || '', note: parts[2] || null }
+        return {
+          label: parts[0] || 'Featured',
+          metric: null,
+          title: parts[1] || '',
+          note: parts[2] || null,
+        }
       })
       .filter((item) => item.title),
   }
@@ -185,61 +210,93 @@ function inferThumbnail(url: string, platform: string, explicitThumbnail: string
   }
   if (platform === 'cloudflare' || isCloudflareStreamUrl(url)) {
     const mediaId = extractCloudflareMediaId(url)
-    if (mediaId) return buildCloudflareThumbnailUrl(mediaId)
+    if (mediaId) {
+      return `https://${getCloudflareStreamSubdomain()}.cloudflarestream.com/${mediaId}/thumbnails/thumbnail.jpg`
+    }
   }
   return null
 }
 
-async function findCreatorIdByHandle(normalizedHandle: string) {
+async function findCreatorIdByHandle(normalizedHandle: string): Promise<string | null> {
+  if (!hasDatabaseUrl()) return null
+
   const tagValue = `handle:${normalizedHandle}`
 
-  const { data: tagRow } = await supabase
-    .from('creator_tags')
-    .select('creator_id')
-    .eq('tag', tagValue)
-    .maybeSingle()
+  const [tagRow] = await db
+    .select({ creatorId: creatorTags.creatorId })
+    .from(creatorTags)
+    .where(eq(creatorTags.tag, tagValue))
+    .limit(1)
 
-  if (tagRow?.creator_id) return tagRow.creator_id as string
+  if (tagRow?.creatorId) return tagRow.creatorId
 
-  const { data: legacyCreator } = await supabase
-    .from('creators')
-    .select('id')
-    .ilike('handle', normalizedHandle)
-    .maybeSingle()
+  const [legacyCreator] = await db
+    .select({ id: creators.id })
+    .from(creators)
+    .where(ilike(creators.handle, normalizedHandle))
+    .limit(1)
 
-  return (legacyCreator?.id as string | undefined) || null
+  return legacyCreator?.id || null
 }
 
-export async function getPublicCreatorPortfolioByHandle(
-  handle: string,
+async function buildPublicCreatorPortfolio(
+  creatorId: string,
+  fallbackHandle: string,
   currentUserId?: string
 ): Promise<PublicCreatorPortfolio | null> {
-  const normalizedHandle = normalizeHandle(handle)
-  if (!normalizedHandle) return null
+  if (!hasDatabaseUrl()) return null
 
-  const creatorId = await findCreatorIdByHandle(normalizedHandle)
-  if (!creatorId) return null
+  const [creatorRow] = await db
+    .select({
+      id: creators.id,
+      userId: creators.userId,
+      handle: creators.handle,
+      displayName: creators.displayName,
+      headline: creators.headline,
+      bio: creators.bio,
+      avatarUrl: creators.avatarUrl,
+      availability: creators.availability,
+      bookingUrl: creators.bookingUrl,
+    })
+    .from(creators)
+    .where(eq(creators.id, creatorId))
+    .limit(1)
 
-  const { data: creator, error: creatorError } = await supabase
-    .from('creators')
-    .select('id, user_id, display_name, bio, avatar_url, availability, booking_url, creator_tags(tag), creator_socials(platform, url)')
-    .eq('id', creatorId)
-    .single()
+  if (!creatorRow) return null
 
-  if (creatorError || !creator) return null
+  const [tags, socialsRaw, items, rateCardsData, funFactsData] = await Promise.all([
+    db
+      .select({ tag: creatorTags.tag })
+      .from(creatorTags)
+      .where(eq(creatorTags.creatorId, creatorId)),
+    db
+      .select({ platform: creatorSocials.platform, url: creatorSocials.url })
+      .from(creatorSocials)
+      .where(eq(creatorSocials.creatorId, creatorId)),
+    db
+      .select()
+      .from(portfolioItems)
+      .where(eq(portfolioItems.creatorId, creatorId))
+      .orderBy(asc(portfolioItems.sortOrder), desc(portfolioItems.createdAt))
+      .limit(24),
+    db
+      .select({
+        rateName: creatorRateCards.rateName,
+        ratePrice: creatorRateCards.ratePrice,
+        rateDesc: creatorRateCards.rateDesc,
+      })
+      .from(creatorRateCards)
+      .where(eq(creatorRateCards.creatorId, creatorId))
+      .orderBy(asc(creatorRateCards.sortOrder)),
+    db
+      .select({ fact: creatorFunFacts.fact })
+      .from(creatorFunFacts)
+      .where(eq(creatorFunFacts.creatorId, creatorId))
+      .orderBy(asc(creatorFunFacts.sortOrder)),
+  ])
 
-  const { data: items } = await supabase
-    .from('portfolio_items')
-    .select('*')
-    .eq('creator_id', creatorId)
-    .order('sort_order', { ascending: true, nullsFirst: false })
-    .order('created_at', { ascending: false })
-    .limit(24)
-
-  const creatorRow = creator as CreatorRow
-  const tags = (creatorRow.creator_tags || []) as CreatorTagRow[]
-  const socialsRaw = (creatorRow.creator_socials || []) as CreatorSocialRow[]
   const meta = parseCreatorMeta(tags)
+  const subdomain = getCloudflareStreamSubdomain()
 
   const brandLogos = tags
     .map((item) => item.tag || '')
@@ -247,21 +304,25 @@ export async function getPublicCreatorPortfolioByHandle(
     .map((tag) => tag.slice('brand:'.length).trim())
     .filter(Boolean)
 
-  const socials: PublicPortfolioSocial[] = socialsRaw
+  const socials: PublicPortfolioSocial[] = (socialsRaw as CreatorSocialRow[])
     .map((social) => ({
       platform: normalizePlatform(social.platform),
       url: social.url,
     }))
     .filter((social) => social.platform && social.url)
 
-  const buildPublicVideo = (item: PortfolioItemRow, fallbackId: string): PublicPortfolioVideo => {
-    const url = String(item.video_url || item.url || '').trim()
-    const platform = normalizePlatform(item.platform) || inferPlatformFromUrl(url) || meta.mainPlatform || 'portfolio'
+  const buildPublicVideo = (item: PortfolioItemLike, fallbackId: string): PublicPortfolioVideo => {
+    const url = String(item.videoUrl || item.url || '').trim()
+    const platform =
+      normalizePlatform(item.platform) || inferPlatformFromUrl(url) || meta.mainPlatform || 'portfolio'
     const youtubeId = getYoutubeId(url)
     const isYoutube = Boolean(youtubeId)
     const isCloudflare = !isYoutube && isCloudflareStreamUrl(url)
     const cloudflareId = isCloudflare ? extractCloudflareMediaId(url) || undefined : undefined
     const isMux = !isYoutube && !isCloudflare && !!url && !/^https?:\/\//i.test(url)
+
+    const createdAtIso =
+      item.createdAt instanceof Date ? item.createdAt.toISOString() : String(item.createdAt)
 
     return {
       id: item.id || fallbackId,
@@ -269,72 +330,73 @@ export async function getPublicCreatorPortfolioByHandle(
       url,
       title: item.title?.trim() || item.caption?.trim() || 'Untitled',
       platform,
-      category: inferPortfolioCategory({ caption: item.caption, platform, category: item.category }),
+      category: inferPortfolioCategory({
+        caption: item.caption,
+        platform,
+        category: item.category,
+      }),
       kind: isYoutube ? 'youtube' : isCloudflare ? 'cloudflare' : isMux ? 'mux' : 'direct',
       youtubeId: youtubeId || undefined,
       playbackId: isMux ? url : undefined,
       cloudflareId,
-      cloudflareIframeUrl: cloudflareId ? `https://${process.env.CLOUDFLARE_STREAM_SUBDOMAIN || 'customer-ptaqr8qc63pdtfzg'}.cloudflarestream.com/${cloudflareId}/iframe` : undefined,
-      thumbnailUrl: inferThumbnail(url, platform, item.thumbnail_url),
+      cloudflareIframeUrl: cloudflareId
+        ? `https://${subdomain}.cloudflarestream.com/${cloudflareId}/iframe`
+        : undefined,
+      thumbnailUrl: inferThumbnail(url, platform, item.thumbnailUrl),
       caption: item.caption?.trim() || item.title?.trim() || null,
       viewCount: typeof item.views === 'number' ? item.views : 0,
-      createdAt: item.created_at,
+      createdAt: createdAtIso,
     }
   }
 
-  const videos: PublicPortfolioVideo[] = ((items || []) as PortfolioItemRow[]).map((item) => buildPublicVideo(item, item.id))
+  const videos: PublicPortfolioVideo[] = items.map((item) => buildPublicVideo(item, item.id))
+
+  const resolvedHandle = meta.handle || creatorRow.handle || fallbackHandle
+  const fullName = creatorRow.displayName?.trim() || resolvedHandle || 'Creator'
 
   const introVideo = meta.introVideoUrl
-    ? buildPublicVideo({
-        id: `intro-${creatorRow.id}`,
-        url: meta.introVideoUrl,
-        video_url: meta.introVideoUrl,
-        title: 'Intro video',
-        platform: inferPlatformFromUrl(meta.introVideoUrl) || meta.mainPlatform || 'portfolio',
-        category: 'Tech & Apps',
-        caption: `Meet ${creatorRow.display_name?.trim() || meta.handle || normalizedHandle}`,
-        thumbnail_url: null,
-        created_at: new Date().toISOString(),
-        sort_order: -1,
-        views: 0,
-      }, `intro-${creatorRow.id}`)
+    ? buildPublicVideo(
+        {
+          id: `intro-${creatorRow.id}`,
+          url: meta.introVideoUrl,
+          videoUrl: meta.introVideoUrl,
+          title: 'Intro video',
+          platform: inferPlatformFromUrl(meta.introVideoUrl) || meta.mainPlatform || 'portfolio',
+          category: 'Tech & Apps',
+          caption: `Meet ${fullName}`,
+          thumbnailUrl: null,
+          createdAt: new Date().toISOString(),
+          sortOrder: -1,
+          views: 0,
+        },
+        `intro-${creatorRow.id}`
+      )
     : null
 
-  const { data: rateCardsData } = await supabase
-    .from('creator_rate_cards')
-    .select('rate_name, rate_price, rate_desc')
-    .eq('creator_id', creatorId)
-    .order('sort_order', { ascending: true })
-
-  const { data: funFactsData } = await supabase
-    .from('creator_fun_facts')
-    .select('fact')
-    .eq('creator_id', creatorId)
-    .order('sort_order', { ascending: true })
-
-  const rateCards = (rateCardsData || []).map((r: any) => ({
-    rateName: r.rate_name,
-    ratePrice: r.rate_price,
-    rateDesc: r.rate_desc,
+  const rateCards = rateCardsData.map((r) => ({
+    rateName: r.rateName,
+    ratePrice: r.ratePrice,
+    rateDesc: r.rateDesc,
   }))
 
-  const funFacts = (funFactsData || []).map((f: any) => f.fact as string)
+  const funFacts = funFactsData.map((f) => f.fact)
 
   const totalViews = videos.reduce((sum, video) => sum + video.viewCount, 0)
   const totalVideos = videos.length
 
-  const socialUrl = (platform: string) => socials.find((social) => social.platform === platform)?.url || null
+  const socialUrl = (platform: string) =>
+    socials.find((social) => social.platform === platform)?.url || null
   const availability = creatorRow.availability || null
   const isAvailable = availability === 'open' || availability === 'available'
-  const fullName = creatorRow.display_name?.trim() || meta.handle || normalizedHandle
 
   return {
     id: creatorRow.id,
-    handle: meta.handle || normalizedHandle,
+    handle: resolvedHandle,
     fullName,
+    headline: creatorRow.headline || null,
     bio: creatorRow.bio || null,
-    avatarUrl: creatorRow.avatar_url || null,
-    userId: creatorRow.user_id,
+    avatarUrl: creatorRow.avatarUrl || null,
+    userId: creatorRow.userId,
     availability,
     isAvailable,
     location: null,
@@ -352,9 +414,15 @@ export async function getPublicCreatorPortfolioByHandle(
     brandLogos,
     introVideo,
     reviews: meta.reviews,
-    featuredWork: meta.featuredWork.map((item, index) => ({ ...item, video: videos[index] || null })),
-    backgroundStyle: meta.backgroundStyle === 'grid' || meta.backgroundStyle === 'dots' ? meta.backgroundStyle : 'plain',
-    bookingUrl: (creatorRow as any).booking_url || undefined,
+    featuredWork: meta.featuredWork.map((item, index) => ({
+      ...item,
+      video: videos[index] || null,
+    })),
+    backgroundStyle:
+      meta.backgroundStyle === 'grid' || meta.backgroundStyle === 'dots'
+        ? meta.backgroundStyle
+        : 'plain',
+    bookingUrl: creatorRow.bookingUrl || undefined,
     rateCards,
     funFacts,
     portfolioItems: videos,
@@ -370,6 +438,27 @@ export async function getPublicCreatorPortfolioByHandle(
       onTimeRate: 100,
       onTimePercentage: null,
     },
-    isOwner: currentUserId === creatorRow.user_id,
+    isOwner: Boolean(currentUserId && currentUserId === creatorRow.userId),
   }
+}
+
+export async function getPublicCreatorPortfolioByHandle(
+  handle: string,
+  currentUserId?: string
+): Promise<PublicCreatorPortfolio | null> {
+  const normalizedHandle = normalizeHandle(handle)
+  if (!normalizedHandle) return null
+
+  const creatorId = await findCreatorIdByHandle(normalizedHandle)
+  if (!creatorId) return null
+
+  return buildPublicCreatorPortfolio(creatorId, normalizedHandle, currentUserId)
+}
+
+export async function getPublicCreatorPortfolioById(
+  creatorId: string,
+  currentUserId?: string
+): Promise<PublicCreatorPortfolio | null> {
+  if (!creatorId?.trim()) return null
+  return buildPublicCreatorPortfolio(creatorId.trim(), '', currentUserId)
 }

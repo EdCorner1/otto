@@ -1,233 +1,286 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { createClient } from '@/lib/supabase'
-import { useRouter, useParams } from 'next/navigation'
+import * as React from 'react'
 import Link from 'next/link'
-import { AlertCircle, CheckCircle } from 'lucide-react'
+import { useParams, useRouter } from 'next/navigation'
+import { ArrowLeft, CheckCircle2, Plus, Trash2 } from 'lucide-react'
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  FieldError,
+  Input,
+  Label,
+  SkeletonCard,
+  Textarea,
+} from '@/components/ui'
 import { getDemoJobById } from '@/lib/demo-jobs'
 
-
-type Job = {
-  id: string; title: string; description: string
-  platforms: string[]; deliverables: string[]; budget_range: string; timeline: string
-  brands: { company_name: string; industry: string }
-}
-
-export default function ApplyPage() {
-  const params = useParams()
-  const jobId = params.id as string
-  const [user, setUser] = useState<{ id: string } | null>(null)
-  const [job, setJob] = useState<Job | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [submitting, setSubmitting] = useState(false)
-  const [submitError, setSubmitError] = useState('')
-  const [success, setSuccess] = useState(false)
-  const [message, setMessage] = useState('')
-  const [creatorRate, setCreatorRate] = useState('')
+export default function ApplyToJobPage() {
+  const params = useParams<{ id: string }>()
   const router = useRouter()
-  const supabase = createClient()
-  const demoJob = getDemoJobById(jobId)
+  const jobId = params?.id || ''
 
-  useEffect(() => {
-    if (demoJob) {
-      router.replace(`/jobs/${jobId}`)
+  const [jobTitle, setJobTitle] = React.useState('')
+  const [brandName, setBrandName] = React.useState('')
+  const [isDemo, setIsDemo] = React.useState(false)
+  const [loading, setLoading] = React.useState(true)
+
+  const [pitchMessage, setPitchMessage] = React.useState('')
+  const [proposedRate, setProposedRate] = React.useState('')
+  const [availabilityDate, setAvailabilityDate] = React.useState('')
+  const [portfolioLinks, setPortfolioLinks] = React.useState<string[]>([''])
+
+  const [submitting, setSubmitting] = React.useState(false)
+  const [submittedDemo, setSubmittedDemo] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    if (!jobId) return
+    const demo = getDemoJobById(jobId)
+    if (demo) {
+      setJobTitle(demo.title)
+      setBrandName(demo.brand.company_name)
+      setIsDemo(true)
+      setLoading(false)
       return
     }
 
-    const getUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) { router.push('/login'); return }
-      if (user.user_metadata?.role === 'brand') { router.push('/dashboard'); return }
-      const { data: creatorData } = await supabase
-        .from('creators').select('id, hourly_rate').eq('user_id', user.id).single()
-      if (!creatorData) { router.push('/onboarding'); return }
-      setUser(user)
-      if (creatorData.hourly_rate) setCreatorRate(String(creatorData.hourly_rate))
+    let cancelled = false
+    fetch(`/api/jobs?id=${encodeURIComponent(jobId)}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.job) return
+        setJobTitle(data.job.title)
+        setBrandName(data.job.brand?.company_name || 'Brand')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
 
-      const { data: jobData } = await supabase
-        .from('jobs').select('*, brands(company_name, industry)')
-        .eq('id', jobId).single()
-      if (!jobData) { router.push('/jobs'); return }
-      setJob(jobData as Job)
-      setLoading(false)
+    return () => {
+      cancelled = true
     }
-    getUser()
   }, [jobId])
+
+  const updateLink = (index: number, value: string) => {
+    setPortfolioLinks((prev) => prev.map((item, i) => (i === index ? value : item)))
+  }
+
+  const addLink = () => {
+    if (portfolioLinks.length < 5) setPortfolioLinks((prev) => [...prev, ''])
+  }
+
+  const removeLink = (index: number) => {
+    setPortfolioLinks((prev) => prev.filter((_, i) => i !== index))
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!message.trim()) return
+    setError(null)
+
+    const cleanLinks = portfolioLinks.map((l) => l.trim()).filter(Boolean)
+    if (!pitchMessage.trim()) {
+      setError('Please write a short pitch explaining your angle.')
+      return
+    }
+    if (cleanLinks.length === 0) {
+      setError('Add at least one relevant portfolio or video link.')
+      return
+    }
+
+    if (isDemo) {
+      setSubmittedDemo(true)
+      return
+    }
+
     setSubmitting(true)
-    setSubmitError('')
-
     try {
-      const { data: { user: currentUser } } = await supabase.auth.getUser()
-      if (!currentUser) {
-        router.push('/login')
-        return
-      }
-
-      const { data: creatorData } = await supabase
-        .from('creators').select('id').eq('user_id', currentUser.id).single()
-
-      if (!creatorData?.id) {
-        router.push('/onboarding')
-        return
-      }
-
-      // Check for duplicate application
-      const { data: existing } = await supabase
-        .from('applications')
-        .select('id')
-        .eq('job_id', jobId)
-        .eq('creator_id', creatorData.id)
-        .single()
-
-      if (existing) {
-        setSubmitError('You have already applied to this brief.')
-        setSubmitting(false)
-        return
-      }
-
-      const { error: insertError } = await supabase.from('applications').insert({
-        job_id: jobId,
-        creator_id: creatorData.id,
-        message: message.trim(),
-        proposed_rate: creatorRate ? Number(creatorRate) : null,
-        status: 'pending',
+      const rateNum = proposedRate.trim() ? Number(proposedRate) : null
+      const res = await fetch('/api/applications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jobId,
+          pitchMessage: pitchMessage.trim(),
+          portfolioLinks: cleanLinks,
+          proposedRate: rateNum && Number.isFinite(rateNum) ? rateNum : null,
+          availabilityDate: availabilityDate.trim() || null,
+        }),
       })
-
-      if (insertError) {
-        if (insertError.code === '23505') {
-          setSubmitError('You have already applied to this brief.')
-        } else {
-          setSubmitError('Something went wrong. Please try again.')
-        }
-        setSubmitting(false)
-        return
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(json?.error || 'Could not submit application.')
       }
 
-      setSuccess(true)
-    } catch {
-      setSubmitError('Something went wrong. Please check your connection and try again.')
+      router.push(`/jobs/${jobId}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not submit application.')
       setSubmitting(false)
     }
   }
 
-  if (loading) return (
-    <div className="min-h-screen flex items-center justify-center bg-[#fafaf9]">
-      <div className="w-8 h-8 border-4 border-[#ccff00] border-t-transparent rounded-full animate-spin" />
-    </div>
-  )
+  if (loading) {
+    return <SkeletonCard lines={6} />
+  }
 
-  if (success) {
+  if (submittedDemo) {
     return (
-      <div className="max-w-xl mx-auto px-6 pt-10 text-center">
-        <div className="mb-6 flex justify-center"><CheckCircle size={56} className="text-green-600" /></div>
-        <h1 style={{ fontSize: 'clamp(24px, 4vw, 36px)',
-          letterSpacing: '-1.5px', color: '#1c1c1e',
-        }} className="mb-4">
-          Application sent!
-        </h1>
-        <p className="text-[#6b6b6b] mb-8">
-          The brand will review your application and message you if they&apos;re interested.
-        </p>
-        <div className="flex flex-col sm:flex-row gap-3 justify-center">
-          <Link href="/dashboard" className="btn-primary">Back to dashboard</Link>
-          <Link href="/jobs" className="btn-ghost">Browse more briefs</Link>
-        </div>
+      <div className="mx-auto max-w-2xl">
+        <Card>
+          <CardContent className="flex flex-col items-center py-8 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-ink">
+              <CheckCircle2 className="h-6 w-6" />
+            </span>
+            <h1 className="mt-4 font-display text-2xl font-bold text-ink">
+              Sample pitch previewed
+            </h1>
+            <p className="mt-2 max-w-md text-sm text-muted">
+              This is a sample marketplace brief. Apply to live brand briefs to send your pitch
+              directly to hiring teams.
+            </p>
+            <div className="mt-6">
+              <Link href="/jobs">
+                <Button>Back to briefs</Button>
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
       </div>
     )
   }
 
-  if (!job) return null
-
   return (
-    <div className="max-w-xl mx-auto px-6">
+    <div className="mx-auto max-w-2xl space-y-6">
+      <Link
+        href={`/jobs/${jobId}`}
+        className="inline-flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-ink"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Back to brief
+      </Link>
 
-      {/* Back */}
-      <div className="mb-6">
-        <Link href={`/jobs/${job.id}`}
-          className="inline-flex items-center gap-1.5 text-sm text-[#6b6b6b] hover:text-[#363535] transition-colors">
-          ← Back to brief
-        </Link>
+      <div>
+        <div className="flex items-center gap-2">
+          <p className="section-label">Apply</p>
+          {isDemo ? (
+            <Badge variant="outline" size="sm">
+              Sample brief
+            </Badge>
+          ) : null}
+        </div>
+        <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+          {jobTitle || 'Apply to campaign brief'}
+        </h1>
+        {brandName ? <p className="mt-1 text-sm text-muted">For {brandName}</p> : null}
       </div>
 
-      {/* Job summary */}
-      <div className="card mb-8">
-        <p className="text-xs text-[#9a9a9a] mb-1.5">
-          {job.brands?.company_name}
-          {job.brands?.industry && <span className="ml-2 px-2 py-0.5 bg-[#e8e8e4] rounded-full">{job.brands.industry}</span>}
-        </p>
-        <h2 style={{ fontSize: '22px',
-          letterSpacing: '-0.5px', color: '#1c1c1e',
-        }} className="mb-3">{job.title}</h2>
+      <form onSubmit={handleSubmit}>
+        <Card>
+          <CardHeader>
+            <CardTitle>Your pitch</CardTitle>
+            <CardDescription>
+              Share your creative angle, relevant examples, and proposed rate.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div>
+              <Label htmlFor="pitch" required>
+                Pitch message
+              </Label>
+              <Textarea
+                id="pitch"
+                rows={5}
+                value={pitchMessage}
+                onChange={(e) => setPitchMessage(e.target.value)}
+                placeholder="Share your hook idea, filming setup, and why you are a great fit for this product..."
+                required
+              />
+            </div>
 
-        <div className="flex flex-wrap gap-2 mb-3">
-          {(job.platforms || []).map(p => (
-            <span key={p} className="text-sm text-[#6b6b6b]">
-              ● {p}
-            </span>
-          ))}
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="px-3 py-1 bg-[#ccff00]/20 rounded-full text-xs font-semibold text-[#363535]">
-            {job.budget_range}
-          </span>
-          <span className="text-xs text-[#6b6b6b]">{job.timeline}</span>
-        </div>
-      </div>
+            <div className="space-y-2">
+              <Label required>Portfolio / sample video links</Label>
+              {portfolioLinks.map((link, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <Input
+                    type="url"
+                    value={link}
+                    onChange={(e) => updateLink(idx, e.target.value)}
+                    placeholder="https://ottougc.com/yourhandle or video URL"
+                    required={idx === 0}
+                  />
+                  {portfolioLinks.length > 1 ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => removeLink(idx)}
+                      aria-label="Remove link"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  ) : null}
+                </div>
+              ))}
+              {portfolioLinks.length < 5 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  leftIcon={<Plus className="h-3.5 w-3.5" />}
+                  onClick={addLink}
+                >
+                  Add another link
+                </Button>
+              ) : null}
+            </div>
 
-      {/* Form */}
-      <h1 style={{ fontSize: 'clamp(24px, 4vw, 36px)',
-        letterSpacing: '-0.5px', color: '#1c1c1e',
-      }} className="mb-1">Apply</h1>
-      <p className="text-sm text-[#6b6b6b] mb-6">Tell the brand why you&apos;re the right creator for this.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="rate" hint="USD (optional)">
+                  Proposed rate
+                </Label>
+                <Input
+                  id="rate"
+                  type="number"
+                  min={0}
+                  value={proposedRate}
+                  onChange={(e) => setProposedRate(e.target.value)}
+                  placeholder="450"
+                />
+              </div>
 
-      {submitError && (
-        <div className="mb-6 p-4 bg-red-50 border border-red-100 rounded-xl text-sm text-red-600 flex items-start gap-3">
-          <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-red-400" />
-          <span>{submitError}</span>
-        </div>
-      )}
+              <div>
+                <Label htmlFor="availability" hint="Optional">
+                  Earliest delivery date
+                </Label>
+                <Input
+                  id="availability"
+                  type="date"
+                  value={availabilityDate}
+                  onChange={(e) => setAvailabilityDate(e.target.value)}
+                />
+              </div>
+            </div>
 
-      <form onSubmit={handleSubmit} className="space-y-5">
-        <div>
-          <label className="block section-label mb-2">
-            Your message <span className="text-red-400">*</span>
-          </label>
-          <textarea
-            required
-            value={message}
-            onChange={e => setMessage(e.target.value)}
-            placeholder="Share your relevant experience, links to your work, why you're excited about this brief..."
-            rows={5}
-            className="w-full bg-white border border-[#e8e8e4] rounded-xl px-4 py-3 text-sm text-[#363535]
-              placeholder-[#9a9a9a] focus:outline-none focus:ring-2 focus:ring-[#ccff00] resize-none"
-          />
-        </div>
+            {error ? <FieldError message={error} /> : null}
 
-        <div>
-          <label className="block section-label mb-2">Your proposed rate (£)</label>
-          <input
-            type="number"
-            value={creatorRate}
-            onChange={e => setCreatorRate(e.target.value)}
-            placeholder="e.g. 250"
-            min="1"
-            className="w-full bg-white border border-[#e8e8e4] rounded-xl px-4 py-3 text-sm text-[#363535]
-              placeholder-[#9a9a9a] focus:outline-none focus:ring-2 focus:ring-[#ccff00]"
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={submitting || !message.trim()}
-          className="btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {submitting ? 'Sending...' : 'Send application'}
-        </button>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <Link href={`/jobs/${jobId}`}>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </Link>
+              <Button type="submit" loading={submitting}>
+                Submit application
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       </form>
     </div>
   )

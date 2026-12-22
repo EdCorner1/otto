@@ -1,32 +1,24 @@
-import { createServerClient } from '@supabase/ssr'
+import { getSessionCookie } from 'better-auth/cookies'
 import { NextResponse, type NextRequest } from 'next/server'
 
-const DEFAULT_ALLOWED_EMAILS = [
-  'edcorner1@gmail.com',
-  'edcorner1+creator@gmail.com',
-  'edcorner1+brand@gmail.com',
-  'creator.flow.qa@ottougc.com',
-  'brand.flow.qa@ottougc.com',
-]
+function getAllowedEmails(): string[] {
+  const raw = process.env.OTTO_PLATFORM_ALLOWED_EMAILS?.trim()
+  if (!raw) return []
 
-function getAllowedEmails() {
-  const fromEnv = process.env.OTTO_PLATFORM_ALLOWED_EMAILS
-    ?.split(',')
-    .map((email) => email.trim().toLowerCase())
-    .filter(Boolean) ?? []
-
-  return Array.from(new Set([...DEFAULT_ALLOWED_EMAILS, ...fromEnv]))
+  return Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean)
+    )
+  )
 }
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
   const host = request.headers.get('host') || ''
   const normalizedHost = host.split(':')[0].toLowerCase()
-
-  if (normalizedHost === 'hooks.ottougc.com') {
-    if (pathname === '/hooks') return NextResponse.next()
-    return NextResponse.rewrite(new URL('/hooks', request.url))
-  }
 
   if (normalizedHost === 'www.ottougc.com' || normalizedHost === 'otto.edcorner.co.uk') {
     const redirectUrl = new URL(request.url)
@@ -37,7 +29,6 @@ export async function proxy(request: NextRequest) {
 
   const publicExactRoutes = [
     '/',
-    '/hooks',
     '/login',
     '/signup',
     '/creators/welcome',
@@ -45,13 +36,18 @@ export async function proxy(request: NextRequest) {
   ]
 
   const publicPrefixes = [
+    '/api/auth',
+    '/api/media',
+    '/api/stripe/webhook',
     '/auth/callback',
     '/auth/v1',
-    '/blog',
-    '/resources',
     '/explore',
+    '/creators',
+    '/brands',
     '/b/',
     '/api/waitlist',
+    '/api/feedback',
+    '/api/inquiries',
     '/api/creators/handle',
     '/api/brands/slug',
   ]
@@ -61,20 +57,18 @@ export async function proxy(request: NextRequest) {
     '/messages',
     '/notifications',
     '/profile',
+    '/portfolio',
     '/jobs',
-    '/live-campaigns',
-    '/search',
+    '/deals',
+    '/billing',
     '/settings',
     '/explore',
     '/creators',
     '/brands',
-    '/blog',
-    '/resources',
     '/platform',
     '/login',
     '/signup',
     '/onboarding',
-    '/ops',
     '/ed',
     '/auth',
     '/api',
@@ -93,51 +87,52 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next()
   }
 
-  // All other routes require auth
-  let supabaseResponse = NextResponse.next({ request })
-
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll()
-        },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({ request })
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options)
-          )
-        },
-      },
-    }
-  )
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
+  // Check Better Auth session cookie
+  const sessionCookie = getSessionCookie(request)
+  if (!sessionCookie) {
     const redirectUrl = new URL('/login', request.url)
     const redirectTarget = `${pathname}${request.nextUrl.search}` || pathname
     redirectUrl.searchParams.set('redirectTo', redirectTarget)
     return NextResponse.redirect(redirectUrl)
   }
 
+  // Optional allowlist gate: only enforced when OTTO_PLATFORM_ALLOWED_EMAILS is explicitly set
   const allowedEmails = getAllowedEmails()
-  const email = (user.email || '').toLowerCase()
+  if (allowedEmails.length > 0) {
+    try {
+      const sessionUrl = new URL('/api/auth/get-session', request.url)
+      const sessionRes = await fetch(sessionUrl, {
+        headers: {
+          cookie: request.headers.get('cookie') || '',
+        },
+        cache: 'no-store',
+      })
 
-  if (!allowedEmails.includes(email)) {
-    return NextResponse.redirect(new URL('/', request.url))
+      if (!sessionRes.ok) {
+        const redirectUrl = new URL('/login', request.url)
+        const redirectTarget = `${pathname}${request.nextUrl.search}` || pathname
+        redirectUrl.searchParams.set('redirectTo', redirectTarget)
+        return NextResponse.redirect(redirectUrl)
+      }
+
+      const data = (await sessionRes.json().catch(() => null)) as {
+        user?: { email?: string | null }
+      } | null
+      const email = (data?.user?.email || '').trim().toLowerCase()
+
+      if (!email || !allowedEmails.includes(email)) {
+        return NextResponse.redirect(new URL('/', request.url))
+      }
+    } catch {
+      return NextResponse.redirect(new URL('/', request.url))
+    }
   }
 
-  return supabaseResponse
+  return NextResponse.next()
 }
 
 export const config = {
-  // Only run middleware on non-static, non-api routes
+  // Only run middleware on non-static routes
   // Next.js runs this matcher against every pathname
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2|ttf)).*)',

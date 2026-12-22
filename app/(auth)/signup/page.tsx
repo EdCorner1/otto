@@ -1,202 +1,263 @@
 'use client'
 
 import { Suspense, useEffect, useMemo, useState } from 'react'
-import { createClient } from '@/lib/supabase'
 import Link from 'next/link'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
+import { Lock, Mail, User } from 'lucide-react'
+import { signIn, signUp } from '@/lib/auth-client'
+import { Badge, Button, Card, Input, Label, Tabs } from '@/components/ui'
+
+type Role = 'creator' | 'brand'
+
+function getSafeRedirect(raw: string | null, role: Role): string {
+  if (raw) {
+    const trimmed = raw.trim()
+    if (
+      trimmed.startsWith('/') &&
+      !trimmed.startsWith('//') &&
+      !trimmed.startsWith('/auth/callback') &&
+      !trimmed.startsWith('/auth/v1/callback')
+    ) {
+      return trimmed
+    }
+  }
+  return `/onboarding?role=${role}`
+}
 
 function SignupPageInner() {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [role, setRole] = useState<'creator' | 'brand'>('creator')
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [successMessage, setSuccessMessage] = useState('')
-  const router = useRouter()
   const searchParams = useSearchParams()
-  const supabase = createClient()
 
-  const requestedRole = useMemo<'creator' | 'brand'>(() => {
-    const raw = (searchParams.get('type') || searchParams.get('role') || '').trim().toLowerCase()
+  const requestedRole = useMemo<Role>(() => {
+    const raw = (searchParams.get('role') || searchParams.get('type') || '').trim().toLowerCase()
     return raw === 'brand' ? 'brand' : 'creator'
   }, [searchParams])
+
+  const [role, setRole] = useState<Role>(requestedRole)
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [googleLoading, setGoogleLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setRole(requestedRole)
   }, [requestedRole])
 
+  const nextPath = useMemo(
+    () => getSafeRedirect(searchParams.get('redirectTo') || searchParams.get('next'), role),
+    [searchParams, role]
+  )
+
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
-    setError('')
-    setSuccessMessage('')
+    setError(null)
 
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          role,
-        },
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(`/onboarding?role=${role}`)}`,
-      },
-    })
+    const cleanEmail = email.trim().toLowerCase()
+    const cleanName = name.trim() || cleanEmail.split('@')[0] || 'Otto User'
 
-    if (error) {
-      setError(error.message)
+    try {
+      const { error: signUpError } = await signUp.email({
+        email: cleanEmail,
+        password,
+        name: cleanName,
+        role,
+        callbackURL: nextPath,
+      })
+
+      if (signUpError) {
+        setError(signUpError.message || 'Could not create your account. Please try again.')
+        setLoading(false)
+        return
+      }
+
+      window.location.assign(nextPath)
+    } catch {
+      setError('Could not create your account right now. Please try again.')
       setLoading(false)
-      return
     }
-
-    if (data.session) {
-      router.push(`/onboarding?role=${role}`)
-      router.refresh()
-      return
-    }
-
-    setSuccessMessage(`Check ${email} to confirm your account, then come back and continue as a ${role}.`)
-    setLoading(false)
   }
 
   const handleGoogleSignup = async () => {
-    setLoading(true)
-    setError('')
-    setSuccessMessage('')
-    const callbackUrl = new URL('/auth/callback', window.location.origin)
-    callbackUrl.searchParams.set('next', `/onboarding?role=${requestedRole}`)
+    setGoogleLoading(true)
+    setError(null)
 
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: callbackUrl.toString(),
-      },
-    })
-    if (error) {
-      setError(error.message)
-      setLoading(false)
+    try {
+      const { error: socialError } = await signIn.social({
+        provider: 'google',
+        callbackURL: nextPath,
+      })
+
+      if (socialError) {
+        setError(socialError.message || 'Google sign-up is unavailable right now.')
+        setGoogleLoading(false)
+      }
+    } catch {
+      setError('Could not start Google sign-up. Please try again.')
+      setGoogleLoading(false)
     }
   }
 
+  const isBusy = loading || googleLoading
+
   return (
     <div className="w-full max-w-md">
-      <div className="bg-white rounded-2xl border border-gray-100 p-8 shadow-sm">
-        <h1 className="text-2xl font-extrabold font-display tracking-tight mb-2">
-          Create your account
-        </h1>
-        <p className="text-gray-500 text-sm mb-8">
-          Join Otto — it&apos;s free to get started
-        </p>
+      <Card padding="lg" className="shadow-card">
+        <div className="mb-6">
+          <Badge variant="accent" dot className="mb-3">
+            {role === 'creator' ? 'Free for creators' : 'For tech & AI brands'}
+          </Badge>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+            Create your account
+          </h1>
+          <p className="mt-1.5 text-sm text-muted">
+            {role === 'creator'
+              ? 'Launch your tech UGC portfolio and land paid briefs.'
+              : 'Post briefs and hire vetted tech, AI, and app creators.'}
+          </p>
+        </div>
+
+        <div className="mb-6">
+          <Label>I want to</Label>
+          <Tabs
+            variant="pill"
+            fullWidth
+            value={role}
+            onChange={(value) => setRole(value === 'brand' ? 'brand' : 'creator')}
+            items={[
+              { id: 'creator', label: 'Join as Creator' },
+              { id: 'brand', label: 'Join as Brand' },
+            ]}
+          />
+        </div>
 
         {error && (
-          <div className="mb-4 rounded-lg border border-red-100 bg-red-50 p-3 text-sm text-red-600">
+          <div
+            role="alert"
+            className="mb-5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
+          >
             {error}
           </div>
         )}
 
-        {successMessage && (
-          <div className="mb-4 rounded-lg border border-[#dce9b5] bg-[#f7ffd4] p-3 text-sm text-[#3f4a1a]">
-            {successMessage}
-          </div>
-        )}
-
-        {/* Role Toggle */}
-        <div className="mb-6">
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            I want to...
-          </label>
-          <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setRole('creator')}
-              className={`px-4 py-2.5 rounded-md text-sm font-medium transition-all ${
-                role === 'creator'
-                  ? 'bg-white shadow-sm text-gray-900'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              Join as Creator
-            </button>
-            <button
-              type="button"
-              onClick={() => setRole('brand')}
-              className={`px-4 py-2.5 rounded-md text-sm font-medium transition-all ${
-                role === 'brand'
-                  ? 'bg-white shadow-sm text-gray-900'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              Join as Brand
-            </button>
-          </div>
-        </div>
-
-        <button
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          fullWidth
+          loading={googleLoading}
+          disabled={isBusy}
           onClick={handleGoogleSignup}
-          disabled={loading}
-          className="w-full flex items-center justify-center gap-3 px-4 py-3 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors text-sm font-medium mb-6"
+          leftIcon={
+            <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+              />
+            </svg>
+          }
         >
-          <svg className="w-5 h-5" viewBox="0 0 24 24">
-            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
-            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-          </svg>
           Continue with Google
-        </button>
+        </Button>
 
-        <div className="relative mb-6">
+        <div className="relative my-6">
           <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-gray-200" />
+            <div className="w-full border-t border-border" />
           </div>
-          <div className="relative flex justify-center text-xs uppercase">
-            <span className="bg-white px-2 text-gray-400">or</span>
+          <div className="relative flex justify-center text-xs uppercase tracking-wider">
+            <span className="bg-surface px-3 text-muted">or with email</span>
           </div>
         </div>
 
         <form onSubmit={handleSignup} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Work email
-            </label>
-            <input
+            <Label htmlFor="signup-name" required>
+              {role === 'brand' ? 'Your name' : 'Full name'}
+            </Label>
+            <Input
+              id="signup-name"
+              type="text"
+              autoComplete="name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={role === 'brand' ? 'Alex Morgan' : 'Jordan Lee'}
+              leftIcon={<User className="h-4 w-4" />}
+              required
+            />
+          </div>
+
+          <div>
+            <Label htmlFor="signup-email" required>
+              {role === 'brand' ? 'Work email' : 'Email'}
+            </Label>
+            <Input
+              id="signup-email"
               type="email"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@company.com"
+              placeholder={role === 'brand' ? 'you@company.com' : 'you@creator.com'}
+              leftIcon={<Mail className="h-4 w-4" />}
               required
-              className="input-field"
             />
           </div>
+
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+            <Label htmlFor="signup-password" required hint="Min. 8 characters">
               Password
-            </label>
-            <input
+            </Label>
+            <Input
+              id="signup-password"
               type="password"
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Min. 8 characters"
-              required
+              placeholder="Create a strong password"
+              leftIcon={<Lock className="h-4 w-4" />}
               minLength={8}
-              className="input-field"
+              required
             />
           </div>
-          <button
+
+          <Button
             type="submit"
-            disabled={loading}
-            className="btn-primary w-full"
+            variant="primary"
+            size="lg"
+            fullWidth
+            loading={loading}
+            disabled={isBusy}
           >
-            {loading ? 'Creating account...' : 'Create account'}
-          </button>
+            {loading
+              ? 'Creating account…'
+              : role === 'brand'
+                ? 'Create brand account'
+                : 'Create creator account'}
+          </Button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-gray-500">
+        <p className="mt-6 text-center text-sm text-muted">
           Already have an account?{' '}
-          <Link href={`/login?redirectTo=${encodeURIComponent(`/onboarding?role=${requestedRole}`)}`} className="font-medium text-[#84cc16] hover:underline">
+          <Link
+            href={`/login?redirectTo=${encodeURIComponent(nextPath)}`}
+            className="font-semibold text-ink underline decoration-accent decoration-2 underline-offset-4 hover:opacity-80"
+          >
             Sign in
           </Link>
         </p>
-      </div>
+      </Card>
     </div>
   )
 }
@@ -206,11 +267,11 @@ export default function SignupPage() {
     <Suspense
       fallback={
         <div className="w-full max-w-md">
-          <div className="bg-white rounded-2xl border border-gray-100 p-8 shadow-sm">
-            <div className="flex justify-center py-8">
-              <div className="w-8 h-8 border-4 border-[#ccff00] border-t-transparent rounded-full animate-spin" />
+          <Card padding="lg">
+            <div className="flex justify-center py-10">
+              <div className="h-8 w-8 animate-spin rounded-full border-4 border-accent border-t-transparent" />
             </div>
-          </div>
+          </Card>
         </div>
       }
     >

@@ -1,34 +1,53 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { eq, inArray } from 'drizzle-orm'
+import {
+  creators,
+  creatorSocials,
+  creatorTags,
+  db,
+  hasDatabaseUrl,
+  portfolioItems,
+  user,
+} from '@/db'
 
 export const runtime = 'nodejs'
 
 type CreatorRow = {
   id: string
-  user_id: string
-  display_name: string | null
-  avatar_url: string | null
-  profile_views: number | null
-  created_at: string
-  updated_at: string | null
-  creator_socials?: Array<{ platform: string | null }>
-  creator_tags?: Array<{ tag: string | null }>
-  portfolio_items?: Array<{
+  userId: string
+  handle: string | null
+  displayName: string | null
+  headline: string | null
+  bio: string | null
+  avatarUrl: string | null
+  availability: string | null
+  skills: string[] | null
+  profileViews: number
+  createdAt: Date
+  updatedAt: Date
+  socials: Array<{ platform: string; url: string }>
+  tags: Array<{ tag: string }>
+  portfolioItems: Array<{
     id: string
-    thumbnail_url: string | null
+    thumbnailUrl: string | null
     url: string
-    type: string | null
-    created_at: string
-    sort_order: number | null
+    type: string
+    createdAt: Date
+    sortOrder: number
   }>
 }
 
 type CreatorPayload = {
   id: string
+  userId: string
   name: string
   handle: string
   avatarUrl: string | null
   headline: string | null
+  bio: string | null
+  availability: string | null
+  skills: string[]
+  socials: Array<{ platform: string; url: string }>
   mainPlatform: string
   followerRange: string
   incomeLevel: string
@@ -40,17 +59,11 @@ type CreatorPayload = {
   updatedAt: string | null
 }
 
-function getEnv(name: string) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
-
 function normalize(value: string | null | undefined) {
   return (value || '').trim().toLowerCase()
 }
 
-function parseTags(tags: Array<{ tag: string | null }> | undefined) {
+function parseTags(tags: Array<{ tag: string }> | undefined) {
   const safeTags = (tags || []).map((entry) => entry.tag || '').filter(Boolean)
 
   const readSingle = (prefixes: string[]) => {
@@ -77,17 +90,19 @@ function parseTags(tags: Array<{ tag: string | null }> | undefined) {
 
   return {
     handle: readSingle(['handle:']),
+    headline: readSingle(['headline:']),
     mainPlatform: normalize(readSingle(['main_platform:', 'platform:'])),
     followerRange: readSingle(['followers:', 'follower_range:', 'reach:']),
     incomeLevel: readSingle(['income:', 'income_level:']),
     nicheTags: readMulti(['niche:']),
     contentTypes: readMulti(['content_type:', 'content:', 'type:']),
+    skills: readMulti(['skill:']),
   }
 }
 
 function inferMainPlatform(
   explicitPlatform: string,
-  socials: Array<{ platform: string | null }> | undefined,
+  socials: Array<{ platform: string }> | undefined
 ) {
   if (explicitPlatform) return explicitPlatform
   const firstKnown = (socials || [])
@@ -121,49 +136,45 @@ function followerRangeScore(range: string) {
 }
 
 function creatorFromRow(row: CreatorRow): CreatorPayload {
-  const tags = parseTags(row.creator_tags)
-  const sortedPortfolio = [...(row.portfolio_items || [])].sort((a, b) => {
-    const sortA = a.sort_order ?? 9999
-    const sortB = b.sort_order ?? 9999
+  const tags = parseTags(row.tags)
+  const sortedPortfolio = [...row.portfolioItems].sort((a, b) => {
+    const sortA = a.sortOrder ?? 9999
+    const sortB = b.sortOrder ?? 9999
     if (sortA !== sortB) return sortA - sortB
-    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    return b.createdAt.getTime() - a.createdAt.getTime()
   })
 
-  const headlineTag = (row.creator_tags || [])
-    .map((entry) => entry.tag || '')
-    .find((tag) => tag.toLowerCase().startsWith('headline:'))
-  const headline = headlineTag ? headlineTag.slice('headline:'.length).trim() : null
-
   const topItem = sortedPortfolio[0]
-  const topThumbnail = topItem?.thumbnail_url || (topItem?.type === 'image' ? topItem.url : null)
+  const topThumbnail = topItem?.thumbnailUrl || (topItem?.type === 'image' ? topItem.url : null)
+
+  const combinedSkills =
+    row.skills && row.skills.length > 0 ? row.skills : tags.skills
 
   return {
     id: row.id,
-    name: row.display_name || 'Creator',
-    handle: tags.handle,
-    avatarUrl: row.avatar_url,
-    headline,
-    mainPlatform: inferMainPlatform(tags.mainPlatform, row.creator_socials),
+    userId: row.userId,
+    name: row.displayName || 'Creator',
+    handle: tags.handle || row.handle || '',
+    avatarUrl: row.avatarUrl,
+    headline: row.headline || tags.headline || null,
+    bio: row.bio || null,
+    availability: row.availability || null,
+    skills: combinedSkills,
+    socials: row.socials,
+    mainPlatform: inferMainPlatform(tags.mainPlatform, row.socials),
     followerRange: tags.followerRange,
     incomeLevel: tags.incomeLevel,
     contentTypes: tags.contentTypes,
     nicheTags: tags.nicheTags,
     topPortfolioThumbnail: topThumbnail,
-    profileViews: row.profile_views || 0,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    profileViews: row.profileViews || 0,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
   }
 }
 
 export async function GET(request: NextRequest) {
   try {
-    const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-    const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-
-    const admin = createClient(url, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
-
     const { searchParams } = new URL(request.url)
     const platform = normalize(searchParams.get('platform'))
     const followerRange = normalize(searchParams.get('follower_range'))
@@ -176,31 +187,121 @@ export async function GET(request: NextRequest) {
     const page = Math.max(1, Number(searchParams.get('page') || '1') || 1)
     const pageSize = Math.max(1, Math.min(50, Number(searchParams.get('page_size') || '12') || 12))
 
-    const { data: creatorUsers, error: usersError } = await admin
-      .from('users')
-      .select('id')
-      .eq('role', 'creator')
-
-    if (usersError) {
-      return NextResponse.json({ error: usersError.message }, { status: 500 })
+    if (!hasDatabaseUrl()) {
+      return NextResponse.json({ creators: [], total: 0, page, pageSize, totalPages: 0 })
     }
 
-    const creatorUserIds = (creatorUsers || []).map((user) => user.id)
+    const creatorUsers = await db
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.role, 'creator'))
+
+    const creatorUserIds = creatorUsers.map((entry) => entry.id)
 
     if (!creatorUserIds.length) {
       return NextResponse.json({ creators: [], total: 0, page, pageSize, totalPages: 0 })
     }
 
-    const { data: creatorRows, error: creatorsError } = await admin
-      .from('creators')
-      .select('id, user_id, display_name, avatar_url, profile_views, created_at, updated_at, creator_socials(platform), creator_tags(tag), portfolio_items(id, thumbnail_url, url, type, created_at, sort_order)')
-      .in('user_id', creatorUserIds)
+    const baseCreators = await db
+      .select({
+        id: creators.id,
+        userId: creators.userId,
+        handle: creators.handle,
+        displayName: creators.displayName,
+        headline: creators.headline,
+        bio: creators.bio,
+        avatarUrl: creators.avatarUrl,
+        availability: creators.availability,
+        skills: creators.skills,
+        profileViews: creators.profileViews,
+        createdAt: creators.createdAt,
+        updatedAt: creators.updatedAt,
+      })
+      .from(creators)
+      .where(inArray(creators.userId, creatorUserIds))
 
-    if (creatorsError) {
-      return NextResponse.json({ error: creatorsError.message }, { status: 500 })
+    if (!baseCreators.length) {
+      return NextResponse.json({ creators: [], total: 0, page, pageSize, totalPages: 0 })
     }
 
-    const normalizedCreators = ((creatorRows as CreatorRow[]) || []).map(creatorFromRow)
+    const creatorIds = baseCreators.map((c) => c.id)
+
+    const [socialRows, tagRows, portfolioRows] = await Promise.all([
+      db
+        .select({
+          creatorId: creatorSocials.creatorId,
+          platform: creatorSocials.platform,
+          url: creatorSocials.url,
+        })
+        .from(creatorSocials)
+        .where(inArray(creatorSocials.creatorId, creatorIds)),
+      db
+        .select({
+          creatorId: creatorTags.creatorId,
+          tag: creatorTags.tag,
+        })
+        .from(creatorTags)
+        .where(inArray(creatorTags.creatorId, creatorIds)),
+      db
+        .select({
+          id: portfolioItems.id,
+          creatorId: portfolioItems.creatorId,
+          thumbnailUrl: portfolioItems.thumbnailUrl,
+          url: portfolioItems.url,
+          type: portfolioItems.type,
+          createdAt: portfolioItems.createdAt,
+          sortOrder: portfolioItems.sortOrder,
+        })
+        .from(portfolioItems)
+        .where(inArray(portfolioItems.creatorId, creatorIds)),
+    ])
+
+    const socialsByCreator = new Map<string, Array<{ platform: string; url: string }>>()
+    for (const row of socialRows) {
+      const list = socialsByCreator.get(row.creatorId) || []
+      list.push({ platform: row.platform, url: row.url })
+      socialsByCreator.set(row.creatorId, list)
+    }
+
+    const tagsByCreator = new Map<string, Array<{ tag: string }>>()
+    for (const row of tagRows) {
+      const list = tagsByCreator.get(row.creatorId) || []
+      list.push({ tag: row.tag })
+      tagsByCreator.set(row.creatorId, list)
+    }
+
+    const portfolioByCreator = new Map<
+      string,
+      Array<{
+        id: string
+        thumbnailUrl: string | null
+        url: string
+        type: string
+        createdAt: Date
+        sortOrder: number
+      }>
+    >()
+    for (const row of portfolioRows) {
+      const list = portfolioByCreator.get(row.creatorId) || []
+      list.push({
+        id: row.id,
+        thumbnailUrl: row.thumbnailUrl,
+        url: row.url,
+        type: row.type,
+        createdAt: row.createdAt,
+        sortOrder: row.sortOrder,
+      })
+      portfolioByCreator.set(row.creatorId, list)
+    }
+
+    const creatorRows: CreatorRow[] = baseCreators.map((c) => ({
+      ...c,
+      socials: socialsByCreator.get(c.id) || [],
+      tags: tagsByCreator.get(c.id) || [],
+      portfolioItems: portfolioByCreator.get(c.id) || [],
+    }))
+
+    const normalizedCreators = creatorRows.map(creatorFromRow)
 
     const filtered = normalizedCreators.filter((creator) => {
       if (platform && normalize(creator.mainPlatform) !== platform) return false
@@ -210,7 +311,16 @@ export async function GET(request: NextRequest) {
       if (incomeLevel && normalize(creator.incomeLevel) !== incomeLevel) return false
 
       if (query) {
-        const haystack = [creator.name, creator.handle, creator.headline || '', creator.nicheTags.join(' ')].join(' ').toLowerCase()
+        const haystack = [
+          creator.name,
+          creator.handle,
+          creator.headline || '',
+          creator.bio || '',
+          creator.nicheTags.join(' '),
+          creator.skills.join(' '),
+        ]
+          .join(' ')
+          .toLowerCase()
         if (!haystack.includes(query)) return false
       }
 
@@ -220,11 +330,15 @@ export async function GET(request: NextRequest) {
     filtered.sort((a, b) => {
       if (sort === 'most_active') {
         if (b.profileViews !== a.profileViews) return b.profileViews - a.profileViews
-        return new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
+        return (
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime()
+        )
       }
 
       if (sort === 'highest_follower_range') {
-        const followerDelta = followerRangeScore(b.followerRange) - followerRangeScore(a.followerRange)
+        const followerDelta =
+          followerRangeScore(b.followerRange) - followerRangeScore(a.followerRange)
         if (followerDelta !== 0) return followerDelta
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       }

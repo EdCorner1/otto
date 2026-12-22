@@ -3,16 +3,14 @@ import { notFound } from 'next/navigation'
 import PortfolioPageClient from './PortfolioPageClient'
 import { getPublicCreatorPortfolioByHandle } from '@/lib/public-creator-portfolio'
 import { isReservedHandle, normalizeHandleInput } from '@/lib/reserved-handles'
+import { getCurrentUser } from '@/lib/session'
 
 type RouteContext = { params: Promise<{ handle: string }> }
-
 
 function buildCanonicalUrl(handle: string) {
   const base = process.env.NEXT_PUBLIC_APP_URL || 'https://ottougc.com'
   return `${base.replace(/\/$/, '')}/${handle}`
 }
-
-
 
 export async function generateMetadata({ params }: RouteContext): Promise<Metadata> {
   const { handle } = await params
@@ -34,7 +32,7 @@ export async function generateMetadata({ params }: RouteContext): Promise<Metada
   const description = (portfolio.bio || `${portfolio.fullName} on Otto`).slice(0, 160)
 
   return {
-    title: `${portfolio.fullName} — Creator Portfolio`,
+    title: `${portfolio.fullName} — Creator Portfolio | Otto`,
     description,
     alternates: {
       canonical,
@@ -63,10 +61,11 @@ export default async function PublicCreatorPortfolioPage({ params }: RouteContex
     notFound()
   }
 
-  const portfolio = await getPublicCreatorPortfolioByHandle(normalizedHandle)
+  const currentUser = await getCurrentUser()
+  const portfolio = await getPublicCreatorPortfolioByHandle(normalizedHandle, currentUser?.id)
   if (!portfolio) {
     notFound()
   }
 
-  return <PortfolioPageClient portfolio={portfolio} isOwner={false} />
+  return <PortfolioPageClient portfolio={portfolio} isOwner={portfolio.isOwner} />
 }

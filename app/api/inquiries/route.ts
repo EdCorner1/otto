@@ -1,69 +1,87 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { desc, eq } from 'drizzle-orm'
+import { creators, db, inquiries } from '@/db'
+import { requireUser, UnauthorizedError } from '@/lib/session'
+import { createNotification } from '@/lib/server/notifications'
 
-function getEnv(name: string) {
-  const v = process.env[name]
-  if (!v) throw new Error(`Missing ${name}`)
-  return v
-}
+export const runtime = 'nodejs'
 
-function isValidEmail(email: string) {
+function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
 }
 
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+}
+
+// Public endpoint: brand inquiry from /[handle]
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const { creatorId, brandName, brandEmail, brandCompany, budget, timeline, message } = body
+    const { creatorId, brandName, brandEmail, brandCompany, budget, timeline, message } = body || {}
 
-    if (!creatorId || !brandEmail || !isValidEmail(brandEmail)) {
+    if (
+      !creatorId ||
+      typeof creatorId !== 'string' ||
+      !isUuid(creatorId) ||
+      !brandEmail ||
+      typeof brandEmail !== 'string' ||
+      !isValidEmail(brandEmail.trim())
+    ) {
       return NextResponse.json({ error: 'Missing required fields.' }, { status: 400 })
     }
 
-    const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-    const serviceKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-    const admin = createClient(url, serviceKey)
+    const [creator] = await db
+      .select({ id: creators.id, userId: creators.userId, displayName: creators.displayName })
+      .from(creators)
+      .where(eq(creators.id, creatorId))
+      .limit(1)
 
-    const { data: creator, error: creatorError } = await admin
-      .from('creators')
-      .select('id, user_id, display_name')
-      .eq('id', creatorId)
-      .maybeSingle()
-
-    if (creatorError || !creator) {
+    if (!creator) {
       return NextResponse.json({ error: 'Creator not found.' }, { status: 404 })
     }
 
-    const { data: inquiry, error: insertError } = await admin
-      .from('inquiries')
-      .insert({
-        creator_id: creatorId,
-        brand_name: String(brandName || '').trim(),
-        brand_email: brandEmail.trim().toLowerCase(),
-        brand_company: String(brandCompany || '').trim(),
-        budget: String(budget || '').trim(),
-        timeline: String(timeline || '').trim(),
-        message: String(message || '').trim().slice(0, 1000),
+    const [inserted] = await db
+      .insert(inquiries)
+      .values({
+        creatorId,
+        brandName: String(brandName || '').trim() || null,
+        brandEmail: brandEmail.trim().toLowerCase(),
+        brandCompany: String(brandCompany || '').trim() || null,
+        budget: String(budget || '').trim() || null,
+        timeline: String(timeline || '').trim() || null,
+        message: String(message || '').trim().slice(0, 1000) || null,
         status: 'pending',
       })
-      .select()
-      .single()
-
-    if (insertError) {
-      console.error('inquiry insert error:', insertError)
-      return NextResponse.json({ error: 'Could not submit inquiry.' }, { status: 500 })
-    }
+      .returning()
 
     const notifContent = `New inquiry from ${brandName || brandEmail}${brandCompany ? ` at ${brandCompany}` : ''}.`
-    await admin.from('notifications').insert({
-      user_id: creator.user_id,
+    await createNotification({
+      userId: creator.userId,
       type: 'new_inquiry',
       content: notifContent,
-      link_url: '/inquiries',
-      read: false,
+      linkUrl: '/notifications',
     })
 
-    return NextResponse.json({ ok: true, inquiry }, { status: 201 })
+    return NextResponse.json(
+      {
+        ok: true,
+        inquiry: {
+          id: inserted.id,
+          creator_id: inserted.creatorId,
+          brand_name: inserted.brandName,
+          brand_email: inserted.brandEmail,
+          brand_company: inserted.brandCompany,
+          budget: inserted.budget,
+          timeline: inserted.timeline,
+          message: inserted.message,
+          status: inserted.status,
+          deal_id: inserted.dealId,
+          created_at: inserted.createdAt.toISOString(),
+        },
+      },
+      { status: 201 }
+    )
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Server error.'
     return NextResponse.json({ error: msg }, { status: 500 })
@@ -72,38 +90,43 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization') || ''
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
-    if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    const currentUser = await requireUser(request.headers)
 
-    const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-    const anonKey = getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
-    const serviceKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
+    const [creator] = await db
+      .select({ id: creators.id })
+      .from(creators)
+      .where(eq(creators.userId, currentUser.id))
+      .limit(1)
 
-    const authClient = createClient(url, anonKey, { auth: { autoRefreshToken: false, persistSession: false } })
-    const admin = createClient(url, serviceKey)
+    if (!creator) {
+      return NextResponse.json({ error: 'Not a creator.' }, { status: 403 })
+    }
 
-    const { data: authData, error: authError } = await authClient.auth.getUser(token)
-    if (authError || !authData.user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    const rows = await db
+      .select()
+      .from(inquiries)
+      .where(eq(inquiries.creatorId, creator.id))
+      .orderBy(desc(inquiries.createdAt))
 
-    const { data: creator } = await admin
-      .from('creators')
-      .select('id')
-      .eq('user_id', authData.user.id)
-      .maybeSingle()
-
-    if (!creator) return NextResponse.json({ error: 'Not a creator.' }, { status: 403 })
-
-    const { data: inquiries, error: fetchError } = await admin
-      .from('inquiries')
-      .select('*')
-      .eq('creator_id', creator.id)
-      .order('created_at', { ascending: false })
-
-    if (fetchError) return NextResponse.json({ error: fetchError.message }, { status: 500 })
-
-    return NextResponse.json({ inquiries })
+    return NextResponse.json({
+      inquiries: rows.map((row) => ({
+        id: row.id,
+        creator_id: row.creatorId,
+        brand_name: row.brandName,
+        brand_email: row.brandEmail,
+        brand_company: row.brandCompany,
+        budget: row.budget,
+        timeline: row.timeline,
+        message: row.message,
+        status: row.status,
+        deal_id: row.dealId,
+        created_at: row.createdAt.toISOString(),
+      })),
+    })
   } catch (err) {
+    if (err instanceof UnauthorizedError) {
+      return NextResponse.json({ error: err.message }, { status: 401 })
+    }
     const msg = err instanceof Error ? err.message : 'Server error.'
     return NextResponse.json({ error: msg }, { status: 500 })
   }

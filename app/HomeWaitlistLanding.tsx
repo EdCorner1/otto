@@ -1,17 +1,61 @@
 'use client'
 
-import Image from 'next/image'
 import Link from 'next/link'
-import { Caveat } from 'next/font/google'
 import { useEffect, useMemo, useState } from 'react'
-import { BadgeCheck, ChevronRight, Clock3, DollarSign, Hammer, Loader2, MessageSquare, Play, ShieldAlert, Target, ThumbsDown, ThumbsUp, Users } from 'lucide-react'
+import {
+  ArrowRight,
+  BadgeCheck,
+  Check,
+  ChevronRight,
+  Clock3,
+  Film,
+  Hammer,
+  Layers,
+  MessageSquare,
+  Play,
+  Send,
+  Sparkles,
+  Target,
+  ThumbsDown,
+  ThumbsUp,
+  TrendingUp,
+  Users,
+  Zap,
+} from 'lucide-react'
+import HomeAuthCtas from './HomeAuthCtas'
+import {
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Input,
+  Textarea,
+} from '@/components/ui'
 
 type Role = 'creator' | 'brand'
 type Vote = 'up' | 'down' | null
 
+type ShowcaseItem = {
+  id: string
+  creatorName: string
+  handle: string
+  niche: string
+  format: string
+  hook: string
+  metric: string
+  duration: string
+  gradient: string
+  accent: string
+}
+
 type RoadmapCard = {
   id: string
-  status: 'Under consideration' | 'Building now' | 'Shipped this week'
+  status: 'Shipped this week' | 'Building now' | 'Under consideration'
   title: string
   body: string
   tag: string
@@ -19,50 +63,125 @@ type RoadmapCard = {
   downvotes: number
 }
 
-const AVATARS = [
-  'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=96&q=80',
-  'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=96&q=80',
-  'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?auto=format&fit=crop&w=96&q=80',
-  'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=96&q=80',
-  'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=96&q=80',
+const SHOWCASE_CARDS: ShowcaseItem[] = [
+  {
+    id: 'sc-1',
+    creatorName: 'Maya Chen',
+    handle: '@mayabuilds',
+    niche: 'AI Tools',
+    format: 'Product Demo',
+    hook: '“I replaced 3 hours of meeting notes with this 1-click AI workflow.”',
+    metric: '420K views',
+    duration: '0:34',
+    gradient: 'from-[#18181b] via-[#26262b] to-[#111113]',
+    accent: 'bg-accent text-ink',
+  },
+  {
+    id: 'sc-2',
+    creatorName: 'Devon Brooks',
+    handle: '@devonships',
+    niche: 'DevTools',
+    format: 'Launch Reel',
+    hook: '“Deploying a full-stack app before my espresso finishes brewing.”',
+    metric: '3.8x ROAS',
+    duration: '0:28',
+    gradient: 'from-[#172554] via-[#1e3a8a] to-[#0f172a]',
+    accent: 'bg-sky-200 text-sky-950',
+  },
+  {
+    id: 'sc-3',
+    creatorName: 'Sora Patel',
+    handle: '@soratech',
+    niche: 'SaaS',
+    format: 'UGC Ad',
+    hook: '“Stop paying for 5 subscriptions when one workspace does all of it.”',
+    metric: '4.4% CTR',
+    duration: '0:41',
+    gradient: 'from-[#14532d] via-[#166534] to-[#052e16]',
+    accent: 'bg-emerald-200 text-emerald-950',
+  },
+  {
+    id: 'sc-4',
+    creatorName: 'Liam Novak',
+    handle: '@liamapps',
+    niche: 'Mobile Apps',
+    format: 'Founder-Style Hook',
+    hook: '“The focus timer app that actually got me off doomscrolling.”',
+    metric: '610K views',
+    duration: '0:24',
+    gradient: 'from-[#3b0764] via-[#581c87] to-[#1e1b4b]',
+    accent: 'bg-fuchsia-200 text-fuchsia-950',
+  },
+  {
+    id: 'sc-5',
+    creatorName: 'Nadia Okafor',
+    handle: '@nadiacreates',
+    niche: 'Fintech',
+    format: 'Explainer',
+    hook: '“How I split freelance taxes automatically the second an invoice clears.”',
+    metric: '2.9x CVR',
+    duration: '0:38',
+    gradient: 'from-[#451a03] via-[#78350f] to-[#1c1917]',
+    accent: 'bg-amber-200 text-amber-950',
+  },
+  {
+    id: 'sc-6',
+    creatorName: 'Theo Alvarez',
+    handle: '@theoreviews',
+    niche: 'Productivity',
+    format: 'Walkthrough',
+    hook: '“3 hidden shortcuts in this calendar app that save 4 hours a week.”',
+    metric: '310K views',
+    duration: '0:45',
+    gradient: 'from-[#1f2937] via-[#374151] to-[#111827]',
+    accent: 'bg-accent text-ink',
+  },
 ]
 
-const accentScript = Caveat({
-  subsets: ['latin'],
-  weight: ['700'],
-})
-
-const FEATURED_INTRO_VIDEOS = [
-  { id: 'v1', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/Fit2YLf3rS0/hqdefault.jpg' },
-  { id: 'v2', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/i8oyR0lMFzE/hqdefault.jpg' },
-  { id: 'v3', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/_tvedFUQmSM/hqdefault.jpg' },
-  { id: 'v4', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/9w-zDHGobWI/hqdefault.jpg' },
-  { id: 'v5', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/ECrA05A1gHc/hqdefault.jpg' },
-  { id: 'v6', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/NsLKQTh-Bqo/hqdefault.jpg' },
-  { id: 'v7', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/F-X4SLhorvw/hqdefault.jpg' },
-  { id: 'v8', title: 'Classic funny clip', thumbnail: 'https://img.youtube.com/vi/pEMbqEKXG3Y/hqdefault.jpg' },
-] as const
-
-const COPY: Record<Role, { headline: string; subheadline: string; button: string }> = {
+const HERO_COPY: Record<
+  Role,
+  {
+    badge: string
+    headline: string
+    subheadline: string
+    primaryCtaLabel: string
+    primaryCtaHref: string
+    secondaryCtaLabel: string
+    secondaryCtaHref: string
+    waitlistButton: string
+  }
+> = {
   creator: {
+    badge: 'Built for tech, AI & app UGC creators',
     headline: 'Get paid to make tech content for your favourite brands',
-    subheadline: 'The platform that matches you with brands you actually want to work with.',
-    button: 'Get early access',
+    subheadline:
+      'Launch a clean public portfolio, apply to vetted SaaS & AI briefs, and manage deals in one place — zero agency middlemen.',
+    primaryCtaLabel: 'Start as a Creator — Free',
+    primaryCtaHref: '/signup?role=creator',
+    secondaryCtaLabel: 'Hire creators instead',
+    secondaryCtaHref: '/signup?role=brand',
+    waitlistButton: 'Join waitlist',
   },
   brand: {
-    headline: 'Get human content that connects with your audience',
-    subheadline: 'UGC that sounds like a friend recommended you, not an ad.',
-    button: 'Get early access',
+    badge: 'Built for SaaS, AI & consumer app teams',
+    headline: 'Human tech UGC that converts like a friend’s recommendation',
+    subheadline:
+      'Post a brief in 2 minutes, browse vetted tech-native creators with real video portfolios, and run deliverables & approvals in one workspace.',
+    primaryCtaLabel: 'Start hiring creators',
+    primaryCtaHref: '/signup?role=brand',
+    secondaryCtaLabel: 'Join as a creator',
+    secondaryCtaHref: '/signup?role=creator',
+    waitlistButton: 'Join waitlist',
   },
 }
 
 const ROADMAP_CARDS: RoadmapCard[] = [
   {
-    id: 'live-campaigns',
+    id: 'campaign-hub',
     status: 'Shipped this week',
     tag: 'Workflow',
-    title: 'Keep campaigns, deliverables, and feedback in one place',
-    body: 'Less chasing, less mess, and a clearer view of what needs to happen next.',
+    title: 'Keep briefs, deliverables, and feedback in one deal room',
+    body: 'Less chasing across DMs and spreadsheets, and a clearer view of what needs approval next.',
     upvotes: 28,
     downvotes: 1,
   },
@@ -70,26 +189,17 @@ const ROADMAP_CARDS: RoadmapCard[] = [
     id: 'public-sites',
     status: 'Building now',
     tag: 'Creator sites',
-    title: 'Give creators a public page they can actually share',
-    body: 'A clean portfolio link makes it easier to pitch, get reviewed quickly, and look more credible from the start.',
+    title: 'Public creator portfolio pages you can share anywhere',
+    body: 'A fast, hosted portfolio link with embedded vertical reels, rate cards, and direct brand inquiries.',
     upvotes: 42,
     downvotes: 3,
   },
   {
-    id: 'video-minimum',
-    status: 'Building now',
-    tag: 'Onboarding',
-    title: 'Make creator profiles stronger before they go live',
-    body: 'Three solid videos is the current minimum so brands can judge quality fast without creating unnecessary signup friction.',
-    upvotes: 37,
-    downvotes: 4,
-  },
-  {
     id: 'fast-payouts',
-    status: 'Under consideration',
+    status: 'Building now',
     tag: 'Creator ops',
-    title: 'Get paid faster',
-    body: 'Long payout windows make good work feel worse than it should. Faster payouts would build a lot more trust.',
+    title: 'Instant milestone payouts on approved deliverables',
+    body: 'Long Net-45 payout windows kill momentum. Faster payouts build trust for every repeat campaign.',
     upvotes: 46,
     downvotes: 2,
   },
@@ -97,8 +207,8 @@ const ROADMAP_CARDS: RoadmapCard[] = [
     id: 'post-scheduling',
     status: 'Under consideration',
     tag: 'Scheduling',
-    title: 'Make post scheduling part of the workflow',
-    body: 'Once a creator gets hired, planning and scheduling posts should feel easier, not more fragmented.',
+    title: 'Built-in post scheduling & usage-rights tracking',
+    body: 'Track whitelisting windows, organic posting dates, and ad-ready exports without switching tools.',
     upvotes: 39,
     downvotes: 3,
   },
@@ -106,77 +216,84 @@ const ROADMAP_CARDS: RoadmapCard[] = [
     id: 'ai-coach',
     status: 'Under consideration',
     tag: 'Content tools',
-    title: 'Help creators improve content and engagement',
-    body: 'A light-touch coach could help with hooks, positioning, and growth while keeping the creator’s voice intact.',
+    title: 'Hook & script feedback tailored to tech audiences',
+    body: 'Light-touch creative guidance on opening hooks and pacing while keeping your authentic voice intact.',
     upvotes: 33,
-    downvotes: 6,
-  },
-  {
-    id: 'portfolio-roasts',
-    status: 'Under consideration',
-    tag: 'Feedback',
-    title: 'Give creators honest portfolio feedback',
-    body: 'Sometimes a sharp, useful roast is worth more than another vague compliment.',
-    upvotes: 41,
-    downvotes: 4,
-  },
-  {
-    id: 'creator-community',
-    status: 'Under consideration',
-    tag: 'Community',
-    title: 'Create a better place for creators to learn from each other',
-    body: 'Not a noisy forum. Just somewhere cleaner to trade ideas, wins, and what is actually working.',
-    upvotes: 35,
     downvotes: 5,
-  },
-  {
-    id: 'finding-clients',
-    status: 'Under consideration',
-    tag: 'Growth',
-    title: 'Make it easier to find clients',
-    body: 'Discovery matters, but so does helping creators get more intentional about how they land work.',
-    upvotes: 44,
-    downvotes: 2,
-  },
-  {
-    id: 'account-growth',
-    status: 'Under consideration',
-    tag: 'Growth',
-    title: 'Help creators grow their account',
-    body: 'Growth is still one of the biggest pain points. Better guidance here would make the whole platform more useful.',
-    upvotes: 30,
-    downvotes: 4,
   },
   {
     id: 'custom-domains',
     status: 'Under consideration',
     tag: 'Pro',
-    title: 'Let creators connect their own domain later',
-    body: 'A hosted page is a great start. A custom domain makes it feel more like a real business site.',
+    title: 'Connect your own custom domain to your Otto portfolio',
+    body: 'A hosted otto link is a great start. A custom domain makes your creator business feel unmistakably yours.',
     upvotes: 24,
     downvotes: 2,
   },
 ]
 
-function statusConfig(status: RoadmapCard['status']) {
+const PRICING_TIERS = [
+  {
+    name: 'Creators',
+    price: '$0',
+    cadence: '/month',
+    description: 'Everything you need to showcase your tech UGC work and land paid deals.',
+    badge: 'Always free',
+    highlighted: false,
+    ctaLabel: 'Join free as Creator',
+    ctaHref: '/signup?role=creator',
+    features: [
+      'Hosted public portfolio page & handle',
+      'Upload vertical video reels & rate cards',
+      'Apply to active SaaS, AI & app briefs',
+      'Direct messaging & deal room',
+      'Receive inbound brand inquiries',
+    ],
+  },
+  {
+    name: 'Brand Starter',
+    price: '$149',
+    cadence: '/month',
+    description: 'For early-stage startups and indie apps scaling consistent UGC creative.',
+    badge: 'Most popular',
+    highlighted: true,
+    ctaLabel: 'Start Brand Starter',
+    ctaHref: '/signup?role=brand',
+    features: [
+      'Up to 3 active creator briefs at once',
+      'Browse & filter vetted tech UGC creators',
+      'Direct creator invites & deal room',
+      'Structured deliverable review & approvals',
+      'Email notifications on new applications',
+    ],
+  },
+  {
+    name: 'Brand Growth',
+    price: '$349',
+    cadence: '/month',
+    description: 'For growth teams running high-velocity paid social & organic creator programs.',
+    badge: 'Scale',
+    highlighted: false,
+    ctaLabel: 'Start Brand Growth',
+    ctaHref: '/signup?role=brand',
+    features: [
+      'Unlimited active briefs & campaigns',
+      'Priority creator matching & shortlist support',
+      'Multi-deliverable retainer workflows',
+      'Multiple team seats & shared workspace',
+      'Dedicated onboarding & creative strategy call',
+    ],
+  },
+] as const
+
+function statusBadgeConfig(status: RoadmapCard['status']) {
   if (status === 'Shipped this week') {
-    return {
-      className: 'bg-[#efffd3] text-[#355400] border-[#dff3b3]',
-      icon: BadgeCheck,
-    }
+    return { variant: 'accent' as const, icon: BadgeCheck }
   }
-
   if (status === 'Building now') {
-    return {
-      className: 'bg-[#fff6d8] text-[#6a5200] border-[#f4e1a0]',
-      icon: Hammer,
-    }
+    return { variant: 'warning' as const, icon: Hammer }
   }
-
-  return {
-    className: 'bg-[#f3f3ef] text-[#5f5f58] border-[#e4e4dd]',
-    icon: Clock3,
-  }
+  return { variant: 'default' as const, icon: Clock3 }
 }
 
 export default function HomeWaitlistLanding() {
@@ -185,44 +302,34 @@ export default function HomeWaitlistLanding() {
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
   const [votes, setVotes] = useState<Record<string, Vote>>({})
-  const [visibleCards, setVisibleCards] = useState<Record<string, boolean>>({})
+  const [serverCounts, setServerCounts] = useState<Record<string, { up: number; down: number }>>({})
+
   const [idea, setIdea] = useState('')
   const [ideaSubmitted, setIdeaSubmitted] = useState(false)
   const [ideaSubmitting, setIdeaSubmitting] = useState(false)
   const [ideaError, setIdeaError] = useState<string | null>(null)
 
-  const content = useMemo(() => COPY[role], [role])
+  const hero = useMemo(() => HERO_COPY[role], [role])
 
   useEffect(() => {
-    const observers: IntersectionObserver[] = []
-
-    ROADMAP_CARDS.forEach((card) => {
-      const el = document.getElementById(`roadmap-card-${card.id}`)
-      if (!el) return
-
-      const observer = new IntersectionObserver(
-        (entries) => {
-          entries.forEach((entry) => {
-            if (entry.isIntersecting) {
-              setVisibleCards((current) => ({ ...current, [card.id]: true }))
-              observer.disconnect()
-            }
-          })
-        },
-        { threshold: 0.18 }
-      )
-
-      observer.observe(el)
-      observers.push(observer)
-    })
+    let active = true
+    fetch('/api/feedback/roadmap-reactions?page=home-roadmap')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.counts && typeof data.counts === 'object') {
+          setServerCounts(data.counts)
+        }
+      })
+      .catch(() => {})
 
     return () => {
-      observers.forEach((observer) => observer.disconnect())
+      active = false
     }
   }, [])
 
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function handleWaitlistSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!email.trim()) return
 
@@ -264,24 +371,36 @@ export default function HomeWaitlistLanding() {
     }
   }
 
-  function setVote(cardId: string, value: Vote) {
-    setVotes((current) => ({
-      ...current,
-      [cardId]: current[cardId] === value ? null : value,
+  function handleVote(cardId: string, value: 'up' | 'down') {
+    const currentVote = votes[cardId] ?? null
+    const nextVote: Vote = currentVote === value ? null : value
+
+    setVotes((prev) => ({
+      ...prev,
+      [cardId]: nextVote,
     }))
+
+    void fetch('/api/feedback/roadmap-reactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cardId,
+        vote: nextVote ?? 'none',
+        role,
+        page: 'home-roadmap',
+        email:
+          typeof window !== 'undefined'
+            ? window.localStorage.getItem('otto_waitlist_email') || null
+            : null,
+      }),
+    }).catch(() => {})
   }
 
   function getVoteCount(card: RoadmapCard, kind: 'up' | 'down') {
     const currentVote = votes[card.id] ?? null
-    const base = kind === 'up' ? card.upvotes : card.downvotes
-
-    if (kind === 'up') {
-      if (currentVote === 'up') return base + 1
-      return base
-    }
-
-    if (currentVote === 'down') return base + 1
-    return base
+    const extra = serverCounts[card.id]?.[kind] ?? 0
+    const base = (kind === 'up' ? card.upvotes : card.downvotes) + extra
+    return currentVote === kind ? base + 1 : base
   }
 
   async function handleIdeaSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -299,7 +418,10 @@ export default function HomeWaitlistLanding() {
         body: JSON.stringify({
           idea: trimmed,
           role,
-          email: typeof window !== 'undefined' ? window.localStorage.getItem('otto_waitlist_email') || null : null,
+          email:
+            typeof window !== 'undefined'
+              ? window.localStorage.getItem('otto_waitlist_email') || null
+              : null,
           page: 'home-roadmap',
         }),
       })
@@ -322,57 +444,73 @@ export default function HomeWaitlistLanding() {
 
   return (
     <div
-      className="min-h-screen text-[#363535]"
+      className="min-h-screen bg-canvas text-ink"
       style={{
-        backgroundColor: '#fafaf9',
-        backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Cpath d='M 40 0 L 0 0 0 40' fill='none' stroke='%23e8e8e4' stroke-width='0.75'/%3E%3C/svg%3E")`,
+        backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Cpath d='M 40 0 L 0 0 0 40' fill='none' stroke='%23e7e5e0' stroke-width='0.75'/%3E%3C/svg%3E")`,
       }}
     >
-      <header className="fixed top-4 left-4 right-4 md:left-8 md:right-8 z-50">
-        <div className="mx-auto flex max-w-6xl items-center justify-between rounded-2xl border border-[#e8e8e4] bg-white/85 px-5 py-3.5 shadow-lg shadow-black/[0.06] backdrop-blur-md md:px-6">
+      {/* Floating Header */}
+      <header className="fixed top-4 left-4 right-4 z-50 md:left-8 md:right-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between rounded-2xl border border-border bg-surface/90 px-4 py-3 shadow-card backdrop-blur-md md:px-6">
           <Link href="/" className="flex items-center gap-2">
-            <span className="text-lg font-extrabold tracking-tight" style={{ fontFamily: 'var(--font-bricolage)' }}>Otto</span>
-            <span className="h-2 w-2 rounded-full bg-[#ccff00]" />
+            <span className="font-display text-lg font-extrabold tracking-tight text-ink">
+              Otto
+            </span>
+            <span className="h-2 w-2 rounded-full bg-accent" />
           </Link>
-          <a href="#waitlist-form" className="btn-primary text-sm py-2 px-5">Get early access</a>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-muted">
+            <a href="#showcase" className="hover:text-ink transition-colors">
+              Showcase
+            </a>
+            <a href="#how-it-works" className="hover:text-ink transition-colors">
+              How it works
+            </a>
+            <a href="#pricing" className="hover:text-ink transition-colors">
+              Pricing
+            </a>
+            <a href="#roadmap" className="hover:text-ink transition-colors">
+              Roadmap
+            </a>
+          </nav>
+
+          <HomeAuthCtas />
         </div>
       </header>
 
       <main>
-        <section className="mx-auto flex min-h-screen max-w-6xl items-center justify-center px-6 pt-28 pb-20 md:px-10">
-          <div className="w-full max-w-4xl text-center">
-            <div className="mb-8 flex flex-wrap items-center justify-center gap-3">
-              <div className="flex -space-x-2.5">
-                {AVATARS.map((src, index) => (
-                  <div
-                    key={src}
-                    className="relative h-9 w-9 overflow-hidden rounded-full border-2 border-[#fafaf9] bg-[#f0f0ec] shadow-sm sm:h-10 sm:w-10"
-                    style={{ zIndex: AVATARS.length - index }}
-                  >
-                    <Image src={src} alt="Waitlist avatar" fill sizes="40px" className="object-cover" />
-                  </div>
+        {/* Hero Section */}
+        <section className="mx-auto max-w-6xl px-5 pt-32 pb-16 sm:px-8 md:pt-40 md:pb-24">
+          <div className="mx-auto max-w-4xl text-center">
+            <div className="mb-6 flex flex-wrap items-center justify-center gap-3">
+              <div className="flex -space-x-2">
+                {['MC', 'DB', 'SP', 'LN', 'NO'].map((initials) => (
+                  <Avatar
+                    key={initials}
+                    name={initials}
+                    size="sm"
+                    className="ring-2 ring-canvas"
+                  />
                 ))}
               </div>
-
-              <div className="inline-flex items-center gap-2">
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#ccff00] opacity-70" />
-                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#ccff00] shadow-[0_0_14px_rgba(204,255,0,0.85)]" />
-                </span>
-                <p className="text-sm font-medium text-[#6b6b6b]">
-                  Join <span className="font-semibold text-[#1c1c1e]">250+ others</span> already on the waitlist
-                </p>
-              </div>
+              <Badge variant="default" dot>
+                250+ tech creators &amp; brands already joined
+              </Badge>
             </div>
 
-            <div className="mb-8 flex items-center justify-center">
-              <fieldset className="inline-flex items-center gap-2 rounded-full border border-[#e8e8e4] bg-white p-1.5 shadow-[0_4px_18px_rgba(28,28,30,0.06)]">
+            {/* Role Switcher */}
+            <div className="mb-8 flex justify-center">
+              <fieldset className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface p-1.5 shadow-soft">
                 <legend className="sr-only">Choose your role</legend>
                 <button
                   type="button"
                   onClick={() => setRole('creator')}
                   aria-pressed={role === 'creator'}
-                  className={`rounded-full px-4 py-2 text-sm font-medium transition ${role === 'creator' ? 'bg-[#ccff00] text-[#1c1c1e]' : 'text-[#6b6b6b] hover:bg-[#f5f5f3]'}`}
+                  className={`rounded-full px-5 py-2 text-sm font-semibold transition-all ${
+                    role === 'creator'
+                      ? 'bg-accent text-ink shadow-sm'
+                      : 'text-muted hover:text-ink'
+                  }`}
                 >
                   I&apos;m a creator
                 </button>
@@ -380,273 +518,524 @@ export default function HomeWaitlistLanding() {
                   type="button"
                   onClick={() => setRole('brand')}
                   aria-pressed={role === 'brand'}
-                  className={`rounded-full px-4 py-2 text-sm font-medium transition ${role === 'brand' ? 'bg-[#ccff00] text-[#1c1c1e]' : 'text-[#6b6b6b] hover:bg-[#f5f5f3]'}`}
+                  className={`rounded-full px-5 py-2 text-sm font-semibold transition-all ${
+                    role === 'brand'
+                      ? 'bg-accent text-ink shadow-sm'
+                      : 'text-muted hover:text-ink'
+                  }`}
                 >
                   I&apos;m a brand
                 </button>
               </fieldset>
             </div>
 
-            <h1
-              className="mx-auto max-w-5xl text-center text-balance"
-              style={{
-                fontFamily: 'var(--font-bricolage)',
-                fontWeight: 300,
-                fontSize: 'clamp(3rem, 7.2vw, 6rem)',
-                lineHeight: 0.98,
-                letterSpacing: '-0.04em',
-              }}
-            >
-              {content.headline}
+            <div className="mb-4 flex justify-center">
+              <Badge variant="accent" size="md">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                {hero.badge}
+              </Badge>
+            </div>
+
+            <h1 className="mx-auto max-w-4xl font-display text-4xl font-bold tracking-tight text-ink sm:text-6xl md:text-[4.25rem] md:leading-[1.02] text-balance">
+              {hero.headline}
             </h1>
 
-            <p className="mx-auto mt-6 max-w-2xl text-center text-base leading-relaxed text-[#6b6b6b] md:text-lg">
-              {content.subheadline}
+            <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-muted sm:text-lg">
+              {hero.subheadline}
             </p>
 
-            <form
-              id="waitlist-form"
-              onSubmit={handleSubmit}
-              className="mx-auto mt-10 flex w-full max-w-2xl flex-col gap-3 rounded-[28px] border border-[#e8e8e4] bg-white p-3 shadow-[0_8px_30px_rgba(28,28,30,0.06)] md:flex-row md:items-center"
-            >
-              <input
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                aria-label="Email address"
-                placeholder="Enter your email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="h-14 flex-1 rounded-2xl border border-transparent bg-[#f5f5f3] px-5 text-[15px] text-[#1c1c1e] outline-none transition focus:border-[#ccff00]"
-              />
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex h-14 items-center justify-center rounded-2xl px-6 text-sm font-bold text-[#1c1c1e] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 md:px-7"
-                style={{ background: '#ccff00' }}
-              >
-                {submitting ? 'Joining…' : submitted ? 'You’re in' : content.button}
-              </button>
-            </form>
+            {/* Primary Signup CTAs */}
+            <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <Link href={hero.primaryCtaHref} className="w-full sm:w-auto">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  rightIcon={<ArrowRight className="h-4 w-4" />}
+                >
+                  {hero.primaryCtaLabel}
+                </Button>
+              </Link>
+              <Link href={hero.secondaryCtaHref} className="w-full sm:w-auto">
+                <Button variant="outline" size="lg" fullWidth>
+                  {hero.secondaryCtaLabel}
+                </Button>
+              </Link>
+            </div>
 
-            {error && <p className="mt-3 text-sm text-[#d14343]">{error}</p>}
-            {!error && !submitted && (
-              <p className="mt-3 text-sm text-[#8a8a86] text-center">No spam. Just launch updates and first access.</p>
-            )}
-            {submitted && (
-              <p className="mt-3 text-sm text-[#5f5f5b] text-center">Nice — you’re on the list.</p>
-            )}
+            {/* Early Access Waitlist Bar */}
+            <div className="mx-auto mt-10 max-w-xl">
+              <p className="mb-2.5 text-xs font-semibold uppercase tracking-widest text-muted">
+                Or get launch updates &amp; early invites
+              </p>
+              <form
+                id="waitlist-form"
+                onSubmit={handleWaitlistSubmit}
+                className="flex flex-col gap-2.5 rounded-2xl border border-border bg-surface p-2 shadow-soft sm:flex-row sm:items-center"
+              >
+                <Input
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  aria-label="Email address"
+                  placeholder={
+                    role === 'brand' ? 'Enter your work email' : 'Enter your creator email'
+                  }
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="border-transparent bg-canvas focus:border-ink"
+                />
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  size="lg"
+                  loading={submitting}
+                  className="shrink-0"
+                >
+                  {submitted ? 'You’re in' : hero.waitlistButton}
+                </Button>
+              </form>
+              {error && <p className="mt-2.5 text-xs font-medium text-red-600">{error}</p>}
+              {submitted && !error && (
+                <p className="mt-2.5 text-xs font-medium text-emerald-700">
+                  Nice — you’re on the list. Redirecting to quick setup…
+                </p>
+              )}
+            </div>
           </div>
         </section>
 
-        <section className="mx-auto max-w-6xl px-6 pb-12 md:px-10">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="text-[clamp(1.3rem,2vw,1.9rem)] text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-              {role === 'creator' ? 'Your content could be here next' : "Here's some of our favourite creators"}
-            </h2>
-            <a href="#waitlist-form" className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1c1c1e] hover:text-[#4b4b46]">
-              Get access
-              <ChevronRight className="h-4 w-4" />
-            </a>
+        {/* Tech-UGC Showcase Section */}
+        <section id="showcase" className="mx-auto max-w-6xl px-5 py-12 sm:px-8">
+          <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <Badge variant="outline" className="mb-2.5">
+                <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                Tech-UGC Showcase
+              </Badge>
+              <h2 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-4xl">
+                {role === 'creator'
+                  ? 'Portfolios built to close tech brands'
+                  : 'Vetted creators who actually understand software'}
+              </h2>
+            </div>
+            <Link
+              href={role === 'creator' ? '/signup?role=creator' : '/signup?role=brand'}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink hover:opacity-75 transition-opacity"
+            >
+              {role === 'creator' ? 'Build your portfolio' : 'Explore creators'}
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
           </div>
 
-          <div className="overflow-hidden py-2">
-            <div className="video-ticker-track flex gap-5">
-              {[...FEATURED_INTRO_VIDEOS, ...FEATURED_INTRO_VIDEOS].map((video, index) => (
-                <article key={`${video.id}-${index}`} className="w-[250px] shrink-0 overflow-hidden rounded-2xl border border-[#ecece8] bg-white shadow-[0_14px_32px_rgba(28,28,30,0.08)]">
-                  <div className="relative aspect-[9/16]">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={video.thumbnail} alt={`${video.title} thumbnail`} className="h-full w-full object-cover" loading="lazy" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
-                    <span className="absolute inset-0 flex items-center justify-center">
-                      <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-[#1c1c1e] shadow-md">
-                        <Play className="h-4 w-4 fill-current" />
-                      </span>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {SHOWCASE_CARDS.map((item) => (
+              <Card
+                key={item.id}
+                padding="none"
+                hoverable
+                className="overflow-hidden flex flex-col"
+              >
+                {/* Vertical Reel Preview Mockup */}
+                <div
+                  className={`relative aspect-[16/10] bg-gradient-to-br ${item.gradient} p-5 flex flex-col justify-between text-white`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold ${item.accent}`}
+                    >
+                      {item.niche}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-black/40 px-2.5 py-1 text-[11px] font-semibold text-white/90 backdrop-blur-sm">
+                      <TrendingUp className="h-3 w-3 text-accent" aria-hidden="true" />
+                      {item.metric}
                     </span>
                   </div>
-                  <div className="p-1" />
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
 
-        {role === 'creator' && (
-        <>
-        <section className="mx-auto max-w-6xl px-6 pb-20 md:px-10">
-          <div className="mx-auto max-w-4xl text-center">
-            <h2 className="mt-2 text-[clamp(2.2rem,5vw,4.2rem)] leading-[0.95] text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.05em' }}>
-              Creating content that{' '}
-              <span className={`${accentScript.className} inline-block text-[#ccff00] text-[1.08em] align-baseline`}>gets</span>{' '}
-              <span className={`${accentScript.className} inline-block text-[#ccff00] text-[1.08em] align-baseline`}>clicks</span>{' '}
-              <span className={`${accentScript.className} inline-block text-[#ccff00] text-[1.08em] align-baseline`}>isn&apos;t that</span>{' '}
-              easy
-            </h2>
-            <p className="mt-4 text-sm leading-6 text-[#6b6b6b] md:text-xl md:leading-8">
-              Most creators and brand teams don&apos;t struggle because they&apos;re not trying hard enough. They struggle because the process is messy.
-            </p>
-          </div>
-
-          <div className="mt-10 grid gap-5 md:grid-cols-3">
-            <article className="rounded-[28px] border border-[#ecece8] bg-white p-4 shadow-[0_10px_30px_rgba(28,28,30,0.05)]">
-              <div className="relative h-64 overflow-hidden rounded-2xl border border-[#efefe9] bg-gradient-to-br from-[#f6f6f2] to-[#fff9fc] p-4">
-                <div className="flex h-full flex-col justify-between rounded-xl border border-[#e7e7e0] bg-white p-4">
-                  <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#fff4f8] text-[#8a2a4a]">
-                    <DollarSign className="h-5 w-5" />
+                  <div className="my-auto py-3">
+                    <p className="font-display text-base font-semibold leading-snug text-white/95 line-clamp-3">
+                      {item.hook}
+                    </p>
                   </div>
-                  <div className="space-y-2">
-                    <div className="h-3 w-2/3 rounded-full bg-[#ecece7]" />
-                    <div className="h-3 w-1/2 rounded-full bg-[#ecece7]" />
-                    <div className="inline-flex rounded-full border border-[#ffd8e5] bg-[#fff4f8] px-3 py-1 text-xs font-semibold text-[#8a2a4a]">Back-and-forth pricing</div>
+
+                  <div className="flex items-center justify-between text-xs text-white/75">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 backdrop-blur-sm">
+                        <Play className="h-3 w-3 fill-current text-accent" aria-hidden="true" />
+                      </span>
+                      {item.format}
+                    </span>
+                    <span className="font-mono text-[11px] text-white/70">{item.duration}</span>
                   </div>
                 </div>
-              </div>
-              <h3 className="mt-5 text-3xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-UGC specifically for Tech, AI and Apps
-              </h3>
-            </article>
 
-            <article className="rounded-[28px] border border-[#ecece8] bg-white p-4 shadow-[0_10px_30px_rgba(28,28,30,0.05)]">
-              <div className="relative h-64 overflow-hidden rounded-2xl border border-[#efefe9] bg-gradient-to-br from-[#f6f6f2] to-[#fff9fc] p-4">
-                <div className="flex h-full flex-col justify-between rounded-xl border border-[#e7e7e0] bg-white p-4">
-                  <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#eef8ff] text-[#2d5f87]">
-                    <Users className="h-5 w-5" />
-                  </div>
-                  <div className="space-y-3">
-                    <div className="flex -space-x-2">
-                      <span className="h-8 w-8 rounded-full border-2 border-white bg-[#dfeef9]" />
-                      <span className="h-8 w-8 rounded-full border-2 border-white bg-[#f9e5ef]" />
-                      <span className="h-8 w-8 rounded-full border-2 border-white bg-[#e8f4de]" />
+                {/* Creator Meta */}
+                <div className="flex items-center justify-between gap-3 px-4 py-3.5 bg-surface">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Avatar name={item.creatorName} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-ink">{item.creatorName}</p>
+                      <p className="truncate text-xs text-muted">{item.handle}</p>
                     </div>
-                    <div className="inline-flex rounded-full border border-[#d8e8f4] bg-[#f3f9ff] px-3 py-1 text-xs font-semibold text-[#2d5f87]">Niche mismatch</div>
                   </div>
+                  <Badge variant="default" size="sm">
+                    Verified
+                  </Badge>
                 </div>
-              </div>
-              <h3 className="mt-5 text-3xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-Creator and brand matching, no need to pitch
-              </h3>
-            </article>
-
-            <article className="rounded-[28px] border border-[#ecece8] bg-white p-4 shadow-[0_10px_30px_rgba(28,28,30,0.05)]">
-              <div className="relative h-64 overflow-hidden rounded-2xl border border-[#efefe9] bg-gradient-to-br from-[#f6f6f2] to-[#fff9fc] p-4">
-                <div className="flex h-full flex-col justify-between rounded-xl border border-[#e7e7e0] bg-white p-4">
-                  <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#fff4f8] text-[#8a2a4a]">
-                    <ShieldAlert className="h-5 w-5" />
-                  </div>
-                  <div className="space-y-2">
-                    <div className="h-9 rounded-xl border border-[#ecece7] bg-[#fafaf8]" />
-                    <div className="h-9 rounded-xl border border-[#ecece7] bg-[#fafaf8]" />
-                    <div className="inline-flex rounded-full border border-[#ffd8e5] bg-[#fff4f8] px-3 py-1 text-xs font-semibold text-[#8a2a4a]">Weak creative direction</div>
-                  </div>
-                </div>
-              </div>
-              <h3 className="mt-5 text-3xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-Get viral scripts in your dashboard so you never run out of ideas
-              </h3>
-            </article>
+              </Card>
+            ))}
           </div>
         </section>
 
-        <section className="mx-auto max-w-6xl px-6 pb-14 md:px-10">
-          <div className="grid items-center gap-8 rounded-[30px] border border-[#ecece8] bg-white p-6 shadow-[0_10px_30px_rgba(28,28,30,0.05)] lg:grid-cols-[1.15fr_1fr] lg:p-8">
+        {/* How It Works / Value Props */}
+        <section id="how-it-works" className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
+          <div className="mx-auto max-w-3xl text-center mb-10">
+            <Badge variant="accent" className="mb-3">
+              {role === 'creator' ? '3 ways to earn on Otto' : 'Built for modern growth teams'}
+            </Badge>
+            <h2 className="font-display text-3xl font-bold tracking-tight text-ink sm:text-4xl">
+              {role === 'creator'
+                ? 'Skip the cold DMs. Focus on filming great content.'
+                : 'Go from brief to ad-ready tech UGC in days, not weeks.'}
+            </h2>
+            <p className="mt-3 text-base text-muted">
+              {role === 'creator'
+                ? 'Simple earning models and a clean workflow built specifically for tech, AI, and app creators.'
+                : 'No agencies, no bloated retainers, and no creators who cannot explain your product.'}
+            </p>
+          </div>
+
+          {role === 'creator' ? (
+            <div className="grid gap-5 md:grid-cols-3">
+              <Card hoverable>
+                <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-accent-soft text-ink">
+                  <Play className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <CardTitle>Pay per video</CardTitle>
+                <CardDescription className="mt-2">
+                  Set clear per-video rates on your portfolio and get hired for product demos,
+                  launch reels, and paid social hooks.
+                </CardDescription>
+              </Card>
+
+              <Card hoverable>
+                <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-800">
+                  <Users className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <CardTitle>Monthly retainers</CardTitle>
+                <CardDescription className="mt-2">
+                  Lock in recurring monthly volume with fast-growing AI and SaaS brands that need
+                  fresh creative every week.
+                </CardDescription>
+              </Card>
+
+              <Card hoverable>
+                <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800">
+                  <Target className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <CardTitle>Base + performance upside</CardTitle>
+                <CardDescription className="mt-2">
+                  Pair a guaranteed base fee with view or conversion bonuses when your organic or
+                  paid videos take off.
+                </CardDescription>
+              </Card>
+            </div>
+          ) : (
+            <div className="grid gap-5 md:grid-cols-3">
+              <Card hoverable>
+                <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-accent-soft text-ink">
+                  <Zap className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <CardTitle>Post a brief in 2 minutes</CardTitle>
+                <CardDescription className="mt-2">
+                  Share your product, target audience, deliverables, and budget. Receive tailored
+                  pitches from tech-native creators fast.
+                </CardDescription>
+              </Card>
+
+              <Card hoverable>
+                <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-800">
+                  <Layers className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <CardTitle>Review real video portfolios</CardTitle>
+                <CardDescription className="mt-2">
+                  Watch vertical demos, check niches and turnaround speed, and shortlist creators
+                  who match your brand voice.
+                </CardDescription>
+              </Card>
+
+              <Card hoverable>
+                <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800">
+                  <BadgeCheck className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <CardTitle>One clean deal room</CardTitle>
+                <CardDescription className="mt-2">
+                  Keep messaging, draft uploads, revision notes, and final approvals organized per
+                  creator instead of buried in email threads.
+                </CardDescription>
+              </Card>
+            </div>
+          )}
+        </section>
+
+        {/* Pricing Preview Section */}
+        <section id="pricing" className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
+          <div className="mx-auto max-w-3xl text-center mb-10">
+            <Badge variant="outline" className="mb-3">
+              Simple, transparent pricing
+            </Badge>
+            <h2 className="font-display text-3xl font-bold tracking-tight text-ink sm:text-4xl">
+              Free for creators. Predictable plans for brands.
+            </h2>
+            <p className="mt-3 text-base text-muted">
+              Start today with zero setup fees. Upgrade your brand workspace as your creator
+              program grows.
+            </p>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-3">
+            {PRICING_TIERS.map((tier) => (
+              <Card
+                key={tier.name}
+                padding="lg"
+                className={
+                  tier.highlighted
+                    ? 'border-ink ring-2 ring-accent/70 shadow-elevated flex flex-col'
+                    : 'flex flex-col'
+                }
+              >
+                <CardHeader
+                  action={
+                    <Badge variant={tier.highlighted ? 'accent' : 'default'} size="sm">
+                      {tier.badge}
+                    </Badge>
+                  }
+                >
+                  <CardTitle className="text-xl">{tier.name}</CardTitle>
+                  <CardDescription>{tier.description}</CardDescription>
+                </CardHeader>
+
+                <CardContent className="flex-1">
+                  <div className="mb-6 flex items-baseline gap-1">
+                    <span className="font-display text-4xl font-bold tracking-tight text-ink">
+                      {tier.price}
+                    </span>
+                    <span className="text-sm text-muted">{tier.cadence}</span>
+                  </div>
+
+                  <ul className="space-y-2.5 text-sm text-ink">
+                    {tier.features.map((feature) => (
+                      <li key={feature} className="flex items-start gap-2.5">
+                        <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-ink">
+                          <Check className="h-3 w-3" aria-hidden="true" />
+                        </span>
+                        <span>{feature}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </CardContent>
+
+                <CardFooter className="border-t-0 pt-2">
+                  <Link href={tier.ctaHref} className="w-full">
+                    <Button
+                      variant={tier.highlighted ? 'primary' : 'outline'}
+                      size="lg"
+                      fullWidth
+                      rightIcon={<ArrowRight className="h-4 w-4" />}
+                    >
+                      {tier.ctaLabel}
+                    </Button>
+                  </Link>
+                </CardFooter>
+              </Card>
+            ))}
+          </div>
+        </section>
+
+        {/* Roadmap Voting + Feedback Form */}
+        <section id="roadmap" className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
+          <div className="mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <h2 className="text-[clamp(2rem,4vw,3.2rem)] leading-[0.95] text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.04em' }}>
-                Show off your best work
+              <Badge variant="outline" className="mb-2.5">
+                Public roadmap
+              </Badge>
+              <h2 className="font-display text-3xl font-bold tracking-tight text-ink sm:text-4xl">
+                Help shape what we build next
               </h2>
-              <p className="mt-4 max-w-xl text-sm leading-6 text-[#6b6b6b] md:text-base">
-                Every creator profile includes a clean public portfolio page you can share with brands right away.
+              <p className="mt-2 max-w-2xl text-sm text-muted sm:text-base">
+                Upvote the features that matter most to your workflow, or drop a request below.
               </p>
-              <a href="#waitlist-form" className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#ccff00] px-5 py-3 text-sm font-semibold text-[#1c1c1e] transition hover:bg-[#d8ff47]">
-                Get access
-                <ChevronRight className="h-4 w-4" />
-              </a>
             </div>
+          </div>
 
-            <div className="overflow-hidden rounded-2xl border border-[#ecece8] bg-[#f9f9f6] p-2 shadow-sm">
-              <div className="relative h-56 overflow-hidden rounded-xl border border-[#ecece8]">
-                <Image src="/images/creator-portfolio-live.png" alt="Live creator portfolio preview" fill sizes="(min-width: 1024px) 520px, 100vw" className="object-cover object-top" />
+          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {ROADMAP_CARDS.map((card) => {
+              const status = statusBadgeConfig(card.status)
+              const StatusIcon = status.icon
+              const currentVote = votes[card.id] ?? null
+
+              return (
+                <Card key={card.id} hoverable className="flex flex-col justify-between">
+                  <div>
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <Badge variant={status.variant} size="sm">
+                        <StatusIcon className="h-3 w-3" aria-hidden="true" />
+                        {card.status}
+                      </Badge>
+                      <Badge variant="outline" size="sm">
+                        {card.tag}
+                      </Badge>
+                    </div>
+                    <CardTitle className="text-base">{card.title}</CardTitle>
+                    <CardDescription className="mt-2 text-sm">{card.body}</CardDescription>
+                  </div>
+
+                  <div className="mt-5 flex items-center gap-2 border-t border-border/70 pt-3.5">
+                    <button
+                      type="button"
+                      onClick={() => handleVote(card.id, 'up')}
+                      aria-pressed={currentVote === 'up'}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        currentVote === 'up'
+                          ? 'border-ink bg-accent text-ink'
+                          : 'border-border bg-canvas text-muted hover:border-ink/30 hover:text-ink'
+                      }`}
+                    >
+                      <ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      {getVoteCount(card, 'up')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleVote(card.id, 'down')}
+                      aria-pressed={currentVote === 'down'}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        currentVote === 'down'
+                          ? 'border-ink bg-ink text-canvas'
+                          : 'border-border bg-canvas text-muted hover:border-ink/30 hover:text-ink'
+                      }`}
+                    >
+                      <ThumbsDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      {getVoteCount(card, 'down')}
+                    </button>
+                  </div>
+                </Card>
+              )
+            })}
+          </div>
+
+          {/* What do you want to see? Feedback Form */}
+          <Card padding="lg" className="mt-8">
+            <div className="grid gap-6 lg:grid-cols-[1fr_1.3fr] lg:items-center">
+              <div>
+                <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-ink">
+                  <MessageSquare className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <h3 className="font-display text-2xl font-bold tracking-tight text-ink">
+                  What do you want to see next?
+                </h3>
+                <p className="mt-2 text-sm text-muted">
+                  Missing a workflow, integration, or creator tool? Tell us directly — we read every
+                  submission.
+                </p>
               </div>
+
+              <form onSubmit={handleIdeaSubmit} className="space-y-3">
+                <Textarea
+                  aria-label="Feature request or feedback"
+                  placeholder="e.g. Automatic usage-rights reminders, Stripe invoice exports, or Notion brief sync..."
+                  value={idea}
+                  onChange={(e) => {
+                    setIdea(e.target.value)
+                    if (ideaSubmitted) setIdeaSubmitted(false)
+                  }}
+                  maxLength={1000}
+                  className="min-h-[96px]"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs">
+                    {ideaError ? (
+                      <span className="font-medium text-red-600">{ideaError}</span>
+                    ) : ideaSubmitted ? (
+                      <span className="font-medium text-emerald-700">
+                        Thanks — your idea is saved on our roadmap list.
+                      </span>
+                    ) : (
+                      <span className="text-muted">Submitted as {role}</span>
+                    )}
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    size="md"
+                    loading={ideaSubmitting}
+                    disabled={idea.trim().length < 6}
+                    rightIcon={<Send className="h-3.5 w-3.5" />}
+                  >
+                    Send idea
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </Card>
+        </section>
+
+        {/* Bottom CTA Banner */}
+        <section className="mx-auto max-w-6xl px-5 pt-4 pb-20 sm:px-8">
+          <div className="rounded-3xl border border-accent bg-accent px-6 py-12 text-center shadow-accent sm:px-12">
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-ink/70">
+              Ready when you are
+            </p>
+            <h2 className="mx-auto mt-3 max-w-3xl font-display text-3xl font-bold tracking-tight text-ink sm:text-5xl">
+              {role === 'creator'
+                ? 'Turn your tech content into recurring brand deals.'
+                : 'Launch your next tech UGC campaign this week.'}
+            </h2>
+            <p className="mx-auto mt-4 max-w-xl text-sm text-ink/80 sm:text-base">
+              {role === 'creator'
+                ? 'Create your free creator account in under two minutes and publish your portfolio.'
+                : 'Create your brand workspace, post a brief, and start reviewing creator reels today.'}
+            </p>
+            <div className="mt-7 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <Link href="/signup?role=creator">
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  rightIcon={<ArrowRight className="h-4 w-4" />}
+                >
+                  Join as Creator
+                </Button>
+              </Link>
+              <Link href="/signup?role=brand">
+                <Button variant="outline" size="lg" className="bg-surface/90 border-ink/20">
+                  Hire as Brand
+                </Button>
+              </Link>
             </div>
           </div>
         </section>
-
-        <section className="mx-auto max-w-6xl px-6 pb-14 md:px-10">
-          <div className="rounded-[30px] border border-[#ecece8] bg-white p-6 shadow-[0_10px_30px_rgba(28,28,30,0.05)] sm:p-8">
-            <h2 className="text-[clamp(2rem,4vw,3.2rem)] leading-[0.95] text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.04em' }}>
-              3 ways to get paid
-            </h2>
-            <p className="mt-4 max-w-2xl text-sm leading-6 text-[#6b6b6b] md:text-base">
-              Simple earning models creators can use with brands depending on campaign goals.
-            </p>
-
-            <div className="mt-7 grid gap-4 md:grid-cols-3">
-              <article className="rounded-2xl border border-[#ecece8] bg-[#fcfcfa] p-5">
-                <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#f5fbe7] text-[#4d6d10]">
-                  <Play className="h-5 w-5" />
-                </div>
-                <h3 className="mt-4 text-2xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-                  Pay per video
-                </h3>
-                <p className="mt-3 text-sm leading-6 text-[#5f5f58]">One clear rate for each approved video deliverable.</p>
-              </article>
-
-              <article className="rounded-2xl border border-[#ecece8] bg-[#fcfcfa] p-5">
-                <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#eef7ff] text-[#2d5f87]">
-                  <Users className="h-5 w-5" />
-                </div>
-                <h3 className="mt-4 text-2xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-                  Monthly retainer
-                </h3>
-                <p className="mt-3 text-sm leading-6 text-[#5f5f58]">Steady monthly content output for brands that want consistency.</p>
-              </article>
-
-              <article className="rounded-2xl border border-[#ecece8] bg-[#fcfcfa] p-5">
-                <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#fff4f8] text-[#8a2a4a]">
-                  <Target className="h-5 w-5" />
-                </div>
-                <h3 className="mt-4 text-2xl leading-tight text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>
-                  Pay per video + performance bonuses
-                </h3>
-                <p className="mt-3 text-sm leading-6 text-[#5f5f58]">Base video fee with upside tied to agreed view milestones.</p>
-              </article>
-            </div>
-          </div>
-        </section>
-
-        <section className="mx-auto max-w-6xl px-6 pb-24 md:px-10">
-          <div className="rounded-[34px] border border-[#d7f28f] bg-[#ccff00] px-6 py-10 text-center shadow-[0_18px_45px_rgba(204,255,0,0.35)] sm:px-10">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#3f5200]">Creator access</p>
-            <h2 className="mt-3 text-[clamp(2.2rem,5vw,4rem)] leading-[0.92] text-[#1c1c1e]" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.05em' }}>
-              Stop waiting. Start getting paid for content that brands actually want.
-            </h2>
-            <p className="mx-auto mt-4 max-w-2xl text-sm leading-6 text-[#3f5200] md:text-base">
-              If you&apos;re serious about turning your content into real income, join the waitlist and get in early.
-            </p>
-            <a href="#waitlist-form" className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#1c1c1e] px-8 py-4 text-base font-semibold text-white transition hover:bg-black">
-              I want this
-              <ChevronRight className="h-5 w-5" />
-            </a>
-          </div>
-        </section>
-        </>
-        )}
       </main>
 
-      <style jsx global>{`
-        .video-ticker-track {
-          width: max-content;
-          animation: videoTicker 42s linear infinite;
-        }
-
-        .video-ticker-track:hover {
-          animation-play-state: paused;
-        }
-
-        @keyframes videoTicker {
-          0% { transform: translateX(0); }
-          100% { transform: translateX(-50%); }
-        }
-      `}</style>
+      {/* Footer */}
+      <footer className="border-t border-border bg-surface/70">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 py-8 text-sm text-muted sm:flex-row sm:px-8">
+          <div className="flex items-center gap-2">
+            <span className="font-display text-base font-extrabold text-ink">Otto</span>
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+            <span className="text-xs text-muted">Tech &amp; AI UGC Marketplace</span>
+          </div>
+          <div className="flex items-center gap-6 text-xs font-medium">
+            <Link href="/signup?role=creator" className="hover:text-ink transition-colors">
+              For Creators
+            </Link>
+            <Link href="/signup?role=brand" className="hover:text-ink transition-colors">
+              For Brands
+            </Link>
+            <Link href="/login" className="hover:text-ink transition-colors">
+              Sign in
+            </Link>
+          </div>
+        </div>
+      </footer>
     </div>
   )
 }

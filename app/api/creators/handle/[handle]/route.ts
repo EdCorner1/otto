@@ -27,7 +27,8 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ available: false, userId: portfolio.userId })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Could not check handle availability.'
+    const message =
+      error instanceof Error ? error.message : 'Could not check handle availability.'
     return NextResponse.json({ error: message }, { status: 500 })
   }
 }

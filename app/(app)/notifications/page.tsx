@@ -1,215 +1,216 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import * as React from 'react'
+import Link from 'next/link'
+import { Bell, CheckCheck, ExternalLink } from 'lucide-react'
 import {
-  Bell,
-  Briefcase,
-  CheckCircle2,
-  CircleDollarSign,
-  MessageCircle,
-  RefreshCcw,
-  Sparkles,
-} from 'lucide-react'
-import { createClient } from '@/lib/supabase'
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  EmptyState,
+  SkeletonCard,
+  Tabs,
+} from '@/components/ui'
 
-type NotificationType =
-  | 'new_application'
-  | 'application_accepted'
-  | 'deal_update'
-  | 'new_message'
-  | 'payment_received'
-  | 'review_requested'
-
-type NotificationRow = {
+type NotificationItem = {
   id: string
-  type: NotificationType
+  type: string
   content: string
   read: boolean
   created_at: string
   link_url: string | null
 }
 
-const headlineStyle: React.CSSProperties = {
-  fontFamily: 'var(--font-bricolage)',
-  fontWeight: 600,
-  fontSize: 'clamp(28px, 5vw, 40px)',
-  lineHeight: 1.0,
-  letterSpacing: '-4.5px',
-  color: '#1c1c1e',
+function formatDate(iso: string): string {
+  const date = new Date(iso)
+  const diff = Date.now() - date.getTime()
+  const mins = Math.floor(diff / 60000)
+  if (mins < 1) return 'Just now'
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  return date.toLocaleDateString()
 }
 
-function formatRelativeTime(dateString: string) {
-  const then = new Date(dateString).getTime()
-  const now = Date.now()
-  const diff = Math.max(0, now - then)
-  const sec = Math.floor(diff / 1000)
-
-  if (sec < 60) return 'just now'
-  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`
-  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`
-  if (sec < 604800) return `${Math.floor(sec / 86400)}d ago`
-  return new Date(dateString).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-}
-
-function typeIcon(type: NotificationType) {
+function labelForType(type: string): string {
   switch (type) {
+    case 'new_inquiry':
+      return 'Inquiry'
     case 'new_application':
-      return <Briefcase size={16} className="text-[#1c1c1e]" />
+      return 'Application'
     case 'application_accepted':
-      return <CheckCircle2 size={16} className="text-[#1c1c1e]" />
-    case 'deal_update':
-      return <RefreshCcw size={16} className="text-[#1c1c1e]" />
+      return 'Offer'
     case 'new_message':
-      return <MessageCircle size={16} className="text-[#1c1c1e]" />
+      return 'Message'
     case 'payment_received':
-      return <CircleDollarSign size={16} className="text-[#1c1c1e]" />
+      return 'Payment'
     case 'review_requested':
-      return <Sparkles size={16} className="text-[#1c1c1e]" />
+      return 'Review'
     default:
-      return <Bell size={16} className="text-[#1c1c1e]" />
+      return 'Update'
   }
 }
 
 export default function NotificationsPage() {
-  const [notifications, setNotifications] = useState<NotificationRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const router = useRouter()
-  const supabase = useMemo(() => createClient(), [])
+  const [items, setItems] = React.useState<NotificationItem[]>([])
+  const [loading, setLoading] = React.useState(true)
+  const [filter, setFilter] = React.useState<'all' | 'unread'>('all')
+  const [markingAll, setMarkingAll] = React.useState(false)
 
-  const loadNotifications = useCallback(async () => {
-    const { data: { session } } = await supabase.auth.getSession()
-    const token = session?.access_token
-    if (!token) {
-      router.push('/login')
-      return
-    }
-
-    const res = await fetch('/api/notifications', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-
-    if (!res.ok) {
-      setNotifications([])
+  const loadNotifications = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/notifications', { cache: 'no-store' })
+      if (!res.ok) return
+      const data = await res.json()
+      setItems(Array.isArray(data?.notifications) ? data.notifications : [])
+    } finally {
       setLoading(false)
-      return
     }
+  }, [])
 
-    const data = await res.json()
-    setNotifications((data.notifications || []) as NotificationRow[])
-    setLoading(false)
-  }, [router, supabase])
-
-  useEffect(() => {
+  React.useEffect(() => {
     loadNotifications()
   }, [loadNotifications])
 
-  const unreadCount = useMemo(() => notifications.filter((item) => !item.read).length, [notifications])
-
-  const markOneAsRead = async (id: string) => {
-    const target = notifications.find((n) => n.id === id)
-    if (!target) return
-
-    setNotifications((prev) => prev.map((item) => (item.id === id ? { ...item, read: true } : item)))
-
-    const { data: { session } } = await supabase.auth.getSession()
-    const token = session?.access_token
-    if (!token) return
-
+  const markRead = async (id: string) => {
+    setItems((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)))
     await fetch('/api/notifications', {
       method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id }),
-    })
+    }).catch(() => {})
+  }
 
-    if (target.link_url) {
-      router.push(target.link_url)
+  const markAllRead = async () => {
+    setMarkingAll(true)
+    try {
+      const res = await fetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ all: true }),
+      })
+      if (res.ok) {
+        setItems((prev) => prev.map((n) => ({ ...n, read: true })))
+      }
+    } finally {
+      setMarkingAll(false)
     }
   }
 
-  const markAllAsRead = async () => {
-    if (!notifications.length) return
-
-    setNotifications((prev) => prev.map((item) => ({ ...item, read: true })))
-
-    const { data: { session } } = await supabase.auth.getSession()
-    const token = session?.access_token
-    if (!token) return
-
-    await fetch('/api/notifications', {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ all: true }),
-    })
-  }
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#fafaf9]">
-        <div className="w-8 h-8 border-4 border-[#ccff00] border-t-transparent rounded-full animate-spin" />
-      </div>
-    )
-  }
+  const unreadCount = items.filter((n) => !n.read).length
+  const visibleItems = filter === 'unread' ? items.filter((n) => !n.read) : items
 
   return (
-    <div className="min-h-screen bg-[#fafaf9]">
-      <main className="pt-28 pb-20 max-w-3xl mx-auto px-6">
-        <div className="mb-8 flex items-center justify-between gap-4">
-          <div>
-            <h1 style={headlineStyle}>Notifications</h1>
-            <p className="mt-2 text-sm text-[#6b6b6b]">
-              {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
-            </p>
-          </div>
-          <button
-            onClick={markAllAsRead}
-            className="rounded-xl border border-[#e8e8e4] bg-white px-4 py-2 text-sm font-medium text-[#1c1c1e] hover:bg-[#f7f7f5] transition-colors"
-          >
-            Mark all as read
-          </button>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="section-label">Inbox</p>
+          <h1 className="mt-1 font-display text-3xl font-bold tracking-tight text-ink">
+            Notifications
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            Stay up to date with pitches, deal milestones, and messages.
+          </p>
         </div>
+        {unreadCount > 0 ? (
+          <Button
+            variant="outline"
+            size="sm"
+            loading={markingAll}
+            leftIcon={<CheckCheck className="h-4 w-4" />}
+            onClick={markAllRead}
+          >
+            Mark all read ({unreadCount})
+          </Button>
+        ) : null}
+      </div>
 
-        {notifications.length === 0 ? (
-          <div className="rounded-2xl border border-[#e8e8e4] bg-white p-10 text-center">
-            <Bell size={28} className="mx-auto text-[#ccff00]" />
-            <h2 className="mt-3 text-lg font-semibold text-[#1c1c1e]">No notifications yet</h2>
-            <p className="mt-1 text-sm text-[#6b6b6b]">When activity happens, it’ll show up here.</p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {notifications.map((item) => (
-              <button
-                key={item.id}
-                onClick={() => markOneAsRead(item.id)}
-                className={`w-full rounded-2xl border px-4 py-4 text-left transition-all ${
-                  item.read
-                    ? 'border-[#e8e8e4] bg-white'
-                    : 'border-[#ddeb9a] bg-[#f9fde9]'
-                } hover:shadow-sm`}
-              >
-                <div className="flex items-start gap-3">
-                  <span className="mt-0.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#ccff00]">
-                    {typeIcon(item.type)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-[#1c1c1e] leading-relaxed">{item.content}</p>
-                    <div className="mt-1 flex items-center gap-2 text-xs text-[#6b6b6b]">
-                      <span>{formatRelativeTime(item.created_at)}</span>
-                      {!item.read && <span className="h-1.5 w-1.5 rounded-full bg-[#ccff00]" />}
+      <Tabs
+        value={filter}
+        onChange={(v) => setFilter(v as 'all' | 'unread')}
+        items={[
+          { id: 'all', label: 'All', count: items.length },
+          { id: 'unread', label: 'Unread', count: unreadCount },
+        ]}
+      />
+
+      {loading ? (
+        <div className="space-y-3">
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+        </div>
+      ) : visibleItems.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<Bell className="h-6 w-6" />}
+            title={filter === 'unread' ? 'No unread notifications' : 'No notifications yet'}
+            description="When brands or creators interact with your briefs and deals, you will see updates here."
+          />
+        </Card>
+      ) : (
+        <Card padding="none">
+          <CardContent className="divide-y divide-border/70">
+            {visibleItems.map((item) => {
+              const inner = (
+                <div
+                  className={`flex items-start justify-between gap-4 p-4 sm:p-5 transition-colors hover:bg-canvas/70 ${
+                    item.read ? 'bg-surface' : 'bg-accent-soft/35'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2">
+                      {!item.read ? (
+                        <span className="h-2 w-2 rounded-full bg-ink" aria-label="Unread" />
+                      ) : null}
+                      <Badge variant={item.read ? 'outline' : 'accent'} size="sm">
+                        {labelForType(item.type)}
+                      </Badge>
+                      <span className="text-xs text-muted">{formatDate(item.created_at)}</span>
                     </div>
+                    <p className="text-sm font-medium text-ink">{item.content}</p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!item.read ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          markRead(item.id)
+                        }}
+                      >
+                        Mark read
+                      </Button>
+                    ) : null}
+                    {item.link_url ? (
+                      <ExternalLink className="h-4 w-4 text-muted" aria-hidden="true" />
+                    ) : null}
                   </div>
                 </div>
-              </button>
-            ))}
-          </div>
-        )}
-      </main>
+              )
+
+              return item.link_url ? (
+                <Link
+                  key={item.id}
+                  href={item.link_url}
+                  onClick={() => {
+                    if (!item.read) markRead(item.id)
+                  }}
+                  className="block"
+                >
+                  {inner}
+                </Link>
+              ) : (
+                <div key={item.id}>{inner}</div>
+              )
+            })}
+          </CardContent>
+        </Card>
+      )}
     </div>
   )
 }

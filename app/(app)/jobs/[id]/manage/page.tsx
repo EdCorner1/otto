@@ -1,499 +1,298 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { createClient } from '@/lib/supabase'
-import { useRouter, useParams, useSearchParams } from 'next/navigation'
+import * as React from 'react'
 import Link from 'next/link'
-import { CheckCircle, ClipboardList, MapPin } from 'lucide-react'
+import { useParams, useRouter } from 'next/navigation'
+import { ArrowLeft, Check, ExternalLink, Users, X } from 'lucide-react'
+import {
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  EmptyState,
+  SkeletonCard,
+} from '@/components/ui'
 
-function extractAcceptedDealId(input: unknown): string | null {
-  if (!input || typeof input !== 'object') return null
-
-  const row = input as Record<string, unknown>
-  const directId = typeof row.id === 'string' ? row.id : null
-  if (directId) return directId
-
-  for (const value of Object.values(row)) {
-    if (Array.isArray(value) && value.length > 0) {
-      const first = value[0]
-      if (first && typeof first === 'object' && typeof (first as Record<string, unknown>).id === 'string') {
-        return (first as Record<string, unknown>).id as string
-      }
-    }
-  }
-
-  return null
-}
-
-type Application = {
-  id: string; message: string; proposed_rate?: number; status: string; created_at: string
-  creators: {
-    id: string; display_name: string; avatar_url?: string; headline?: string
-    bio?: string; skills?: string[]; location?: string; hourly_rate?: string
-    availability?: string; creator_socials?: { platform: string; url: string }[]
-  }
-}
-
-type Job = {
-  id: string; title: string; description: string; budget_range: string
-  timeline: string; status: string; platforms: string[]; deliverables: string[]
-  applications?: { id: string }[]
-}
-
-type DealLookupRow = {
+type ApplicantItem = {
   id: string
-  creator_id: string | null
-  status: string | null
+  job_id: string
+  creator_id: string
+  message: string | null
+  proposed_rate: number | null
+  status: string
+  created_at: string
+  creator: {
+    id: string
+    display_name: string
+    handle: string | null
+    avatar_url: string | null
+    headline: string | null
+  }
 }
 
-export default function JobManagePage() {
-  const params = useParams()
-  const searchParams = useSearchParams()
-  const jobId = params.id as string
-  const [user, setUser] = useState<{ id: string } | null>(null)
-  const [job, setJob] = useState<Job | null>(null)
-  const [apps, setApps] = useState<Application[]>([])
-  const [loading, setLoading] = useState(true)
-  const [accepting, setAccepting] = useState<string | null>(null)
-  const [rejecting, setRejecting] = useState<string | null>(null)
-  const [dealCreated, setDealCreated] = useState<string | null>(null)
-  const [dealId, setDealId] = useState<string | null>(null)
-  const [actionError, setActionError] = useState('')
-  const posted = searchParams.get('posted') === '1'
+type ManagedJob = {
+  id: string
+  title: string
+  status: string
+  budget_range: string | null
+  timeline: string | null
+}
+
+export default function ManageJobPage() {
+  const params = useParams<{ id: string }>()
   const router = useRouter()
-  const supabase = createClient()
+  const jobId = params?.id || ''
 
-  useEffect(() => {
-    const getUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) { router.push('/login'); return }
-      if (user.user_metadata?.role !== 'brand') { router.push('/dashboard'); return }
-      setUser(user)
+  const [job, setJob] = React.useState<ManagedJob | null>(null)
+  const [apps, setApps] = React.useState<ApplicantItem[]>([])
+  const [loading, setLoading] = React.useState(true)
+  const [busyId, setBusyId] = React.useState<string | null>(null)
+  const [statusBusy, setStatusBusy] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
 
-      const { data: brandData } = await supabase
-        .from('brands').select('id, company_name').eq('user_id', user.id).single()
-      if (!brandData) { router.push('/dashboard'); return }
-
-      const { data: jobData } = await supabase
-        .from('jobs').select('*').eq('id', jobId).single()
-      if (!jobData || jobData.brand_id !== brandData.id) { router.push('/dashboard'); return }
-      setJob(jobData as Job)
-
-      const { data: appsData } = await supabase
-        .from('applications').select('*, creators(*)')
-        .eq('job_id', jobId).order('created_at', { ascending: true })
-      setApps((appsData as Application[]) || [])
-
-      const acceptedApplication = ((appsData as Application[]) || []).find((app) => app.status === 'accepted')
-      if (acceptedApplication?.creators?.id) {
-        setDealCreated(acceptedApplication.creators.id)
-
-        const { data: acceptedDeal } = await supabase
-          .from('deals')
-          .select('id')
-          .eq('job_id', jobId)
-          .eq('creator_id', acceptedApplication.creators.id)
-          .order('created_at', { ascending: false })
-          .maybeSingle()
-
-        if (acceptedDeal?.id) {
-          setDealId(acceptedDeal.id)
-        }
-      }
-
+  const loadData = React.useCallback(async () => {
+    if (!jobId) return
+    try {
+      const res = await fetch(`/api/applications?job_id=${encodeURIComponent(jobId)}`, {
+        cache: 'no-store',
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json?.error || 'Could not load applications.')
+      setJob(json.job || null)
+      setApps(Array.isArray(json.applications) ? json.applications : [])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load applications.')
+    } finally {
       setLoading(false)
     }
-    getUser()
   }, [jobId])
 
-  const handleAccept = async (app: Application) => {
-    if (!job || !user) return
-    setAccepting(app.id)
-    setActionError('')
+  React.useEffect(() => {
+    loadData()
+  }, [loadData])
 
+  const handleDecision = async (applicationId: string, action: 'accept' | 'reject') => {
+    setBusyId(applicationId)
+    setError(null)
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      const accessToken = session?.access_token
-      if (!accessToken) {
-        router.push('/login')
-        return
-      }
-
-      const { data: existingDealRows, error: existingDealError } = await supabase
-        .from('deals')
-        .select('id, creator_id, status')
-        .eq('job_id', job.id)
-        .limit(10)
-
-      if (existingDealError) throw existingDealError
-
-      const dealRows = (existingDealRows || []) as DealLookupRow[]
-
-      const acceptedDeal = dealRows.find((row) => row.creator_id === app.creators.id)
-      if (acceptedDeal?.id) {
-        setDealCreated(app.creators.id)
-        setDealId(acceptedDeal.id)
-        setJob((prev) => (prev ? { ...prev, status: 'filled' } : null))
-        setApps((prev) => prev.map((a) => ({
-          ...a,
-          status: a.id === app.id ? 'accepted' : a.status === 'accepted' ? 'rejected' : a.status,
-        })))
-        return
-      }
-
-      const competingDeal = dealRows.find((row) => row.creator_id && row.creator_id !== app.creators.id)
-      if (competingDeal?.id) {
-        throw new Error('A creator has already been selected for this brief.')
-      }
-
-      let dealRow: DealLookupRow | null = dealRows.find((row) => !row.creator_id) || null
-
-      if (!dealRow?.id) {
-        const { data: insertedDeal, error: insertDealError } = await supabase
-          .from('deals')
-          .insert({
-            job_id: job.id,
-            status: 'application_sent',
-          })
-          .select('id, creator_id, status')
-          .single()
-
-        if (insertDealError || !insertedDeal?.id) {
-          throw insertDealError || new Error('Could not prepare deal.')
-        }
-
-        dealRow = insertedDeal as DealLookupRow
-      }
-
-      if (!dealRow?.id) {
-        throw new Error('Could not prepare deal.')
-      }
-
-      const response = await fetch(`/api/deals/${dealRow.id}`, {
+      const res = await fetch('/api/applications', {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          action: 'brand_accept_application',
-          applicationId: app.id,
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ applicationId, action }),
       })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json?.error || 'Action failed.')
 
-      const payload = await response.json().catch(() => ({})) as { error?: string; status?: string }
-      if (!response.ok) {
-        throw new Error(payload?.error || 'Could not select this creator.')
+      if (action === 'accept' && json.dealId) {
+        router.push(`/deals/${json.dealId}`)
+        return
       }
-
-      const { data: refreshedDeals, error: refreshError } = await supabase
-        .from('deals')
-        .select('id, creator_id, status')
-        .eq('job_id', job.id)
-        .eq('creator_id', app.creators.id)
-        .order('created_at', { ascending: false })
-        .limit(1)
-
-      if (refreshError) throw refreshError
-
-      setDealCreated(app.creators.id)
-      setDealId(extractAcceptedDealId(refreshedDeals?.[0]) || dealRow.id)
-      setJob(prev => prev ? { ...prev, status: 'filled' } : null)
-      setApps(prev => prev.map(a => ({
-        ...a,
-        status: a.id === app.id ? 'accepted' : 'rejected',
-      })))
-    } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
+      await loadData()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Action failed.')
     } finally {
-      setAccepting(null)
+      setBusyId(null)
     }
   }
 
-  const handleReject = async (appId: string) => {
-    setRejecting(appId)
-    setActionError('')
+  const updateJobStatus = async (status: 'open' | 'closed') => {
+    if (!job) return
+    setStatusBusy(true)
     try {
-      await supabase.from('applications').update({ status: 'rejected' }).eq('id', appId)
-      setApps(prev => prev.map(a => a.id === appId ? { ...a, status: 'rejected' } : a))
-    } catch {
-      setActionError('Failed to decline. Please try again.')
+      const res = await fetch('/api/jobs', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: job.id, status }),
+      })
+      if (res.ok) {
+        setJob((prev) => (prev ? { ...prev, status } : prev))
+      }
     } finally {
-      setRejecting(null)
+      setStatusBusy(false)
     }
   }
 
-  if (loading) return (
-    <div className="min-h-screen flex items-center justify-center bg-[#fafaf9]">
-      <div className="w-8 h-8 border-4 border-[#ccff00] border-t-transparent rounded-full animate-spin" />
-    </div>
-  )
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <SkeletonCard lines={2} />
+        <SkeletonCard lines={4} />
+      </div>
+    )
+  }
 
-  if (!job) return (
-    <div className="max-w-2xl mx-auto px-6 pt-10 text-center">
-      <p className="text-[#6b6b6b]">Job not found.</p>
-      <Link href="/dashboard" className="btn-primary mt-4 inline-block">Back to dashboard</Link>
-    </div>
-  )
-
-  const pendingApps = apps.filter(a => a.status === 'pending' || a.status === 'accepted')
-  const otherApps = apps.filter(a => a.status !== 'pending' && a.status !== 'accepted')
+  if (!job) {
+    return (
+      <Card>
+        <EmptyState
+          title="Brief not found"
+          description={error || 'You may not have permission to manage this brief.'}
+          action={
+            <Link href="/jobs">
+              <Button variant="outline">Back to briefs</Button>
+            </Link>
+          }
+        />
+      </Card>
+    )
+  }
 
   return (
-    <div className="max-w-2xl mx-auto px-6">
+    <div className="space-y-6">
+      <Link
+        href="/jobs"
+        className="inline-flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-ink"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Back to briefs
+      </Link>
 
-      {/* Back */}
-      <div className="mb-6">
-        <Link href="/dashboard" className="text-sm text-[#6b6b6b] hover:text-[#363535] transition-colors flex items-center gap-1.5">
-          ← Dashboard
-        </Link>
-      </div>
-
-      {posted && (
-        <div className="mb-6 rounded-xl bg-[#ccff00] text-[#1c1c1e] px-4 py-3 text-sm font-semibold">
-          Job posted! Your brief is now live.
-        </div>
-      )}
-
-      {/* Job summary */}
-      <div className="card mb-8">
-        <div className="flex items-start justify-between gap-4 mb-3">
-          <div>
-            <h1 style={{ fontSize: 'clamp(22px, 4vw, 32px)',
-              letterSpacing: '-1.5px', color: '#1c1c1e',
-            }} className="mb-1">{job.title}</h1>
-            <div className="flex items-center gap-3 text-xs text-[#9a9a9a]">
-              <span className={`inline-block px-2 py-0.5 rounded-full font-semibold capitalize
-                ${job.status === 'open' ? 'bg-[#ccff00]/20 text-[#363535]' : 'bg-[#e8e8e4] text-[#6b6b6b]'}`}>
-                {job.status}
-              </span>
-              <span>{job.platforms?.join(', ')}</span>
-              <span>·</span>
-              <span>{job.budget_range}</span>
-            </div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2">
+            <p className="section-label">Manage brief</p>
+            <Badge variant={job.status === 'open' ? 'success' : 'default'} size="sm">
+              {job.status}
+            </Badge>
           </div>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+            {job.title}
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            {apps.length} applicant{apps.length === 1 ? '' : 's'}
+            {job.budget_range ? ` · ${job.budget_range}` : ''}
+          </p>
         </div>
 
-        {job.description && (
-          <p className="text-sm text-[#6b6b6b] mt-3 pt-3 border-t border-[#f0f0ec]">{job.description}</p>
-        )}
-
-        <div className="flex items-center gap-4 mt-4 pt-4 border-t border-[#f0f0ec]">
-          <div className="text-center">
-            <p style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: '20px', color: '#1c1c1e' }}>
-              {apps.length}
-            </p>
-            <p className="text-xs text-[#9a9a9a]">Proposals</p>
-          </div>
-          <div className="text-center">
-            <p style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: '20px', color: '#1c1c1e' }}>
-              {pendingApps.length}
-            </p>
-            <p className="text-xs text-[#9a9a9a]">Pending</p>
-          </div>
-          {job.timeline && (
-            <div className="text-center">
-              <p style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: '20px', color: '#1c1c1e' }}>
-                {job.timeline}
-              </p>
-              <p className="text-xs text-[#9a9a9a]">Timeline</p>
-            </div>
+        <div className="flex items-center gap-2">
+          <Link href={`/jobs/${job.id}`}>
+            <Button variant="outline" size="sm">
+              View public brief
+            </Button>
+          </Link>
+          {job.status === 'open' ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={statusBusy}
+              onClick={() => updateJobStatus('closed')}
+            >
+              Close brief
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              loading={statusBusy}
+              onClick={() => updateJobStatus('open')}
+            >
+              Reopen brief
+            </Button>
           )}
         </div>
       </div>
 
-      {/* Action error */}
-      {actionError && (
-        <div className="mb-6 p-4 bg-red-50 border border-red-100 rounded-xl text-sm text-red-600">
-          {actionError}
+      {error ? (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+          {error}
         </div>
-      )}
+      ) : null}
 
-      {/* Accepted state */}
-      {dealCreated && (
-        <div className="mb-6 p-5 bg-green-50 border border-green-200 rounded-xl">
-          <p className="text-sm font-semibold text-green-800 mb-1 flex items-center gap-1"><CheckCircle size={14} /> Creator selected</p>
-          <p className="text-xs text-green-700 mb-3">An offer has been sent and the deal thread is ready for next steps.</p>
-          <Link href={dealId ? `/deals/${dealId}` : '/messages'} className="text-xs font-semibold text-green-800 underline">Open deal thread →</Link>
-        </div>
-      )}
-
-      {/* Pending applications */}
-      {pendingApps.length === 0 && !dealCreated ? (
-        <div className="card text-center py-10">
-          <div className="mb-3 flex justify-center"><ClipboardList className="w-10 h-10 text-[#d0d0d0]" /></div>
-          <p className="text-sm text-[#6b6b6b]">No proposals yet.</p>
-          <p className="text-xs text-[#9a9a9a] mt-1">Share your brief with creators to get proposals.</p>
-        </div>
+      {apps.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={<Users className="h-6 w-6" />}
+            title="No applications yet"
+            description="Creators who pitch on this brief will appear here so you can accept and launch a deal room."
+            action={
+              <Link href="/explore">
+                <Button variant="outline">Browse creators</Button>
+              </Link>
+            }
+          />
+        </Card>
       ) : (
         <div className="space-y-4">
-          <h2 style={{ fontSize: '18px', letterSpacing: '-0.5px', color: '#1c1c1e',
-          }} className="mb-4">
-            Proposals ({pendingApps.length})
-          </h2>
+          {apps.map((app) => (
+            <Card key={app.id}>
+              <CardContent className="space-y-4">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex items-start gap-3">
+                    <Avatar src={app.creator.avatar_url} name={app.creator.display_name} size="md" />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-display text-lg font-bold text-ink">
+                          {app.creator.display_name}
+                        </p>
+                        <Badge
+                          variant={
+                            app.status === 'accepted'
+                              ? 'success'
+                              : app.status === 'rejected'
+                                ? 'danger'
+                                : 'warning'
+                          }
+                          size="sm"
+                        >
+                          {app.status}
+                        </Badge>
+                        {app.proposed_rate ? (
+                          <Badge variant="accent" size="sm">
+                            ${app.proposed_rate}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      {app.creator.headline ? (
+                        <p className="mt-0.5 text-xs text-muted">{app.creator.headline}</p>
+                      ) : null}
+                    </div>
+                  </div>
 
-          {pendingApps.map(app => (
-            <ApplicationCard
-              key={app.id}
-              app={app}
-              isAccepted={dealCreated === app.creators.id}
-              isAccepting={accepting === app.id}
-              isRejecting={rejecting === app.id}
-              onAccept={() => handleAccept(app)}
-              onReject={() => handleReject(app.id)}
-              jobBudget={job.budget_range}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Other applications */}
-      {otherApps.length > 0 && (
-        <div className="mt-10">
-          <h2 style={{ fontSize: '16px', letterSpacing: '-0.5px', color: '#9a9a9a',
-          }} className="mb-4">
-            Declined ({otherApps.length})
-          </h2>
-          <div className="space-y-3 opacity-60">
-            {otherApps.map(app => (
-              <div key={app.id} className="card flex items-center gap-4">
-                <div className="w-10 h-10 rounded-full bg-[#f0f0ec] flex items-center justify-center text-sm font-bold text-[#9a9a9a]">
-                  {app.creators?.display_name?.[0] ?? '?'}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {app.creator.handle ? (
+                      <Link href={`/${app.creator.handle}`}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          rightIcon={<ExternalLink className="h-3.5 w-3.5" />}
+                        >
+                          Portfolio
+                        </Button>
+                      </Link>
+                    ) : null}
+                    {app.status === 'pending' ? (
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          loading={busyId === app.id}
+                          leftIcon={<X className="h-4 w-4" />}
+                          onClick={() => handleDecision(app.id, 'reject')}
+                        >
+                          Decline
+                        </Button>
+                        <Button
+                          size="sm"
+                          loading={busyId === app.id}
+                          leftIcon={<Check className="h-4 w-4" />}
+                          onClick={() => handleDecision(app.id, 'accept')}
+                        >
+                          Accept & open deal
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-[#9a9a9a]">{app.creators?.display_name}</p>
-                  <p className="text-xs text-[#9a9a9a]">Declined</p>
-                </div>
-                <span className="text-xs text-[#9a9a9a] px-2 py-0.5 bg-[#f0f0ec] rounded-full">Withdrawn</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
-    </div>
-  )
-}
-
-function ApplicationCard({
-  app, isAccepted, isAccepting, isRejecting, onAccept, onReject, jobBudget,
-}: {
-  app: Application
-  isAccepted: boolean
-  isAccepting: boolean
-  isRejecting: boolean
-  onAccept: () => void
-  onReject: () => void
-  jobBudget?: string
-}) {
-  const creator = app.creators
-  const socials = creator?.creator_socials || []
-
-  return (
-    <div className={`card ${isAccepted ? 'border-[#ccff00] bg-[#ccff00]/[0.03]' : ''}`}>
-      {isAccepted && (
-        <div className="flex items-center gap-2 mb-4 px-1">
-          <span className="text-xs font-bold px-2 py-0.5 bg-[#ccff00] text-[#1c1c1e] rounded-full">Selected</span>
-        </div>
-      )}
-
-      {/* Creator header */}
-      <div className="flex items-start gap-4 mb-4">
-        {creator?.avatar_url ? (
-          <div className="w-12 h-12 rounded-full overflow-hidden border-2 border-[#e8e8e4] flex-shrink-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={creator.avatar_url} alt={creator.display_name} className="w-full h-full object-cover" />
-          </div>
-        ) : (
-          <div className="w-12 h-12 rounded-full bg-[#f0f0ec] border-2 border-dashed border-[#d0d0cc] flex items-center justify-center text-lg font-bold text-[#9a9a9a] flex-shrink-0">
-            {creator?.display_name?.[0] ?? '?'}
-          </div>
-        )}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <p style={{ fontSize: '16px', color: '#1c1c1e' }}>
-              {creator?.display_name || 'Creator'}
-            </p>
-            {creator?.availability === 'open' && (
-              <span className="text-xs px-2 py-0.5 bg-green-100 text-green-700 rounded-full font-medium">Available</span>
-            )}
-          </div>
-          {creator?.headline && (
-            <p className="text-xs text-[#6b6b6b] mt-0.5">{creator.headline}</p>
-          )}
-          {creator?.location && (
-            <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-[#9a9a9a]"><MapPin className="h-3.5 w-3.5" /> {creator.location}</p>
-          )}
-        </div>
-      </div>
-
-      {/* Skills */}
-      {creator?.skills && creator.skills.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 mb-4">
-          {creator.skills.slice(0, 6).map((s: string) => (
-            <span key={s} className="text-xs px-2.5 py-1 bg-[#f0f0ec] rounded-full text-[#6b6b6b]">{s}</span>
+                {app.message ? (
+                  <div className="rounded-xl border border-border/70 bg-canvas p-4">
+                    <p className="whitespace-pre-line text-sm text-ink/90">{app.message}</p>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
           ))}
-        </div>
-      )}
-
-      {/* Message */}
-      {app.message && (
-        <div className="p-4 bg-[#fafaf9] rounded-xl mb-4">
-          <p className="text-xs font-semibold text-[#9a9a9a] mb-2">Their message</p>
-          <p className="text-sm text-[#363535] whitespace-pre-wrap leading-relaxed">{app.message}</p>
-        </div>
-      )}
-
-      {/* Proposed rate */}
-      {app.proposed_rate && (
-        <div className="flex items-center justify-between mb-4 pb-4 border-b border-[#f0f0ec]">
-          <div>
-            <p className="text-xs text-[#9a9a9a]">Proposed rate</p>
-            <p style={{ fontFamily: 'var(--font-bricolage)', fontWeight: 700, fontSize: '20px', color: '#1c1c1e' }}>
-              £{app.proposed_rate.toLocaleString()}
-            </p>
-          </div>
-          {jobBudget && (
-            <div className="text-right">
-              <p className="text-xs text-[#9a9a9a]">Your budget</p>
-              <p className="text-sm font-medium text-[#6b6b6b]">{jobBudget}</p>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Social links */}
-      {socials.length > 0 && (
-        <div className="flex items-center gap-3 mb-4">
-          {socials.slice(0, 4).map((s: { platform: string; url: string }) => (
-            <a key={s.platform} href={s.url} target="_blank" rel="noopener noreferrer"
-              className="text-xs px-3 py-1.5 bg-[#f0f0ec] rounded-full text-[#6b6b6b] hover:text-[#363535] transition-colors capitalize">
-              {s.platform}
-            </a>
-          ))}
-        </div>
-      )}
-
-      {/* Actions */}
-      {!isAccepted && (
-        <div className="flex gap-3">
-          <button
-            onClick={onAccept}
-            disabled={isAccepting || isRejecting}
-            className="btn-primary text-sm flex-1 disabled:opacity-50 flex items-center justify-center gap-2"
-          >
-            {isAccepting ? (
-              <><span className="w-4 h-4 border-2 border-[#1c1c1e]/30 border-t-[#1c1c1e] rounded-full animate-spin" /> Selecting...</>
-            ) : 'Select this creator'}
-          </button>
-          <button
-            onClick={onReject}
-            disabled={isAccepting || isRejecting}
-            className="btn-ghost text-sm px-4 disabled:opacity-50"
-          >
-            {isRejecting ? 'Declining...' : 'Pass'}
-          </button>
-          <Link href={`/creators/${creator?.id}`} className="btn-ghost text-sm">View profile →</Link>
         </div>
       )}
     </div>

@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Search, ArrowLeft, ArrowRight } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
+import { Badge, Button, Card, Input } from '@/components/ui'
 
 const QUESTIONS = [
   { id: 'full_name', question: 'What should we call you?', type: 'text', placeholder: 'Your full name' },
@@ -14,8 +15,6 @@ const QUESTIONS = [
   { id: 'experience', question: 'How experienced are you with paid UGC?', type: 'select', options: ['Just getting started', 'A few paid deals', 'Regular paid creator', 'Full-time'] },
   { id: 'goal', question: "What's your #1 goal with Otto?", type: 'select', options: ['Get more paid deals', 'Find better-fit brands', 'Grow audience + income', 'All of the above'] },
 ] as const
-
-type Question = (typeof QUESTIONS)[number]
 
 export default function CreatorWelcomePage() {
   const [step, setStep] = useState(0)
@@ -70,74 +69,89 @@ export default function CreatorWelcomePage() {
 
   if (done) {
     return (
-      <div className="min-h-screen bg-[#fafaf9] text-[#1c1c1e] flex items-center justify-center px-6">
-        <div className="w-full max-w-md rounded-3xl border border-[#e8e8e4] bg-white p-8 text-center shadow-sm">
-          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-[#ccff00] animate-[checkPop_450ms_ease-out]">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#1c1c1e" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
+      <div className="min-h-screen bg-canvas text-ink flex items-center justify-center px-5">
+        <Card padding="lg" className="w-full max-w-md text-center shadow-card">
+          <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-accent text-ink">
+            <Check className="h-7 w-7 stroke-[2.5]" aria-hidden="true" />
           </div>
-          <h1 className="text-3xl" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>You&apos;re on the list</h1>
-          <p className="mt-3 text-sm text-[#6b6b6b]">You&apos;re in. We&apos;ll share early creator access as soon as we open invites.</p>
-          <Link href="/" className="mt-7 inline-block rounded-full bg-[#1c1c1e] px-7 py-3 text-sm font-bold text-white">Back to home</Link>
-
-          <style jsx>{`
-            @keyframes checkPop {
-              0% { transform: scale(0.5); opacity: 0; }
-              70% { transform: scale(1.08); opacity: 1; }
-              100% { transform: scale(1); }
-            }
-          `}</style>
-        </div>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink">
+            You&apos;re on the list
+          </h1>
+          <p className="mt-3 text-sm text-muted">
+            You&apos;re in. Ready to publish your portfolio now? Create your free creator account
+            and start applying to briefs.
+          </p>
+          <div className="mt-7 flex flex-col gap-2.5">
+            <Link href="/signup?role=creator">
+              <Button variant="primary" size="lg" fullWidth rightIcon={<ArrowRight className="h-4 w-4" />}>
+                Create your creator account
+              </Button>
+            </Link>
+            <Link href="/">
+              <Button variant="ghost" size="md" fullWidth>
+                Back to home
+              </Button>
+            </Link>
+          </div>
+        </Card>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-[#fafaf9] text-[#1c1c1e]">
-      <header className="fixed top-4 left-4 right-4 md:left-8 md:right-8 z-50">
-        <div className="mx-auto flex max-w-6xl items-center justify-between rounded-2xl border border-[#e8e8e4] bg-white/90 px-5 py-3.5 shadow-lg shadow-black/[0.06] backdrop-blur-md">
+    <div className="min-h-screen bg-canvas text-ink">
+      <header className="fixed top-4 left-4 right-4 z-50 md:left-8 md:right-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between rounded-2xl border border-border bg-surface/90 px-5 py-3.5 shadow-card backdrop-blur-md">
           <Link href="/" className="flex items-center gap-2">
-            <span className="text-lg font-extrabold tracking-tight" style={{ fontFamily: 'var(--font-bricolage)' }}>Otto</span>
-            <span className="h-2 w-2 rounded-full bg-[#ccff00]" />
+            <span className="font-display text-lg font-extrabold tracking-tight text-ink">
+              Otto
+            </span>
+            <span className="h-2 w-2 rounded-full bg-accent" />
           </Link>
           <div className="flex items-center gap-3">
-            <span className="text-sm text-[#6b6b6b]">Creator onboarding</span>
-            <Link
-              href="/search"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#e8e8e4] bg-white px-3 py-1.5 text-xs font-semibold text-[#1c1c1e] hover:border-[#1c1c1e]"
-            >
-              <Search className="h-3.5 w-3.5" />
-              Search
+            <Badge variant="default">Creator intake</Badge>
+            <Link href="/signup?role=creator">
+              <Button variant="primary" size="sm">
+                Skip to signup
+              </Button>
             </Link>
           </div>
         </div>
       </header>
 
       <main className="mx-auto flex min-h-screen w-full max-w-xl items-center px-5 pb-10 pt-28 sm:px-8">
-        <div className="w-full rounded-3xl border border-[#e8e8e4] bg-white p-6 sm:p-8 shadow-sm">
+        <Card padding="lg" className="w-full shadow-card">
           <div className="mb-7">
-            <div className="mb-2 flex items-center justify-between text-xs font-medium text-[#6b6b6b]">
-              <span>Step {step + 1} of 8</span>
+            <div className="mb-2 flex items-center justify-between text-xs font-medium text-muted">
+              <span>
+                Step {step + 1} of {QUESTIONS.length}
+              </span>
               <span>{progressPct}%</span>
             </div>
-            <div className="h-2 w-full rounded-full bg-[#e8e8e4]">
-              <div className="h-full rounded-full bg-[#ccff00] transition-all duration-500" style={{ width: `${progressPct}%` }} />
+            <div className="h-2 w-full rounded-full bg-border">
+              <div
+                className="h-full rounded-full bg-accent transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
             </div>
           </div>
 
-          <div key={current.id} className="animate-[questionIn_320ms_ease-out]">
-            <p className="mb-2 text-xs uppercase tracking-[0.16em] text-[#8a8a86]">Creator waitlist</p>
-            <h1 className="mb-3 text-3xl leading-tight" style={{ fontFamily: 'var(--font-bricolage)', letterSpacing: '-0.03em' }}>{current.question}</h1>
-            <p className="mb-7 text-sm text-[#6b6b6b]">
+          <div key={current.id}>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-muted">
+              Creator waitlist
+            </p>
+            <h1 className="mb-3 font-display text-2xl sm:text-3xl font-bold leading-tight tracking-tight text-ink">
+              {current.question}
+            </h1>
+            <p className="mb-6 text-sm text-muted">
               {email
-                ? `Saved: ${email}. Answer these quickly so we can prioritize your invite.`
+                ? `Saved for ${email}. Answer these quickly so we can prioritize your invite.`
                 : 'Answer these quickly so we can prioritize your invite.'}
             </p>
 
             {current.type === 'text' ? (
-              <>
-                <input
+              <div className="space-y-4">
+                <Input
                   autoFocus
                   value={value}
                   onChange={(e) => setAnswers((prev) => ({ ...prev, [current.id]: e.target.value }))}
@@ -145,26 +159,29 @@ export default function CreatorWelcomePage() {
                     if (e.key === 'Enter' && value.trim()) next(value.trim())
                   }}
                   placeholder={current.placeholder}
-                  className="w-full rounded-2xl border border-[#e8e8e4] px-4 py-3.5 text-base outline-none focus:border-[#ccff00]"
                 />
-                <button
-                  onClick={() => value.trim() && next(value.trim())}
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  fullWidth
+                  loading={submitting}
                   disabled={!value.trim() || submitting}
-                  className="mt-4 w-full rounded-2xl bg-[#1c1c1e] py-3.5 text-sm font-bold text-white disabled:opacity-50"
+                  onClick={() => value.trim() && next(value.trim())}
                 >
                   Continue
-                </button>
-              </>
+                </Button>
+              </div>
             ) : (
-              <div className="space-y-3">
-                {(current.options || []).map((option) => (
+              <div className="space-y-2.5">
+                {current.options.map((option) => (
                   <button
                     key={option}
+                    type="button"
                     onClick={() => next(option)}
-                    className={`w-full rounded-2xl border px-4 py-3.5 text-left text-sm transition ${
+                    className={`w-full rounded-xl border px-4 py-3.5 text-left text-sm font-medium transition-colors ${
                       value === option
-                        ? 'border-[#ccff00] bg-[#ccff00]/15 text-[#1c1c1e]'
-                        : 'border-[#e8e8e4] bg-white text-[#363535] hover:border-[#1c1c1e]'
+                        ? 'border-ink bg-accent-soft text-ink'
+                        : 'border-border bg-surface text-ink hover:border-ink/40 hover:bg-canvas'
                     }`}
                   >
                     {option}
@@ -176,24 +193,27 @@ export default function CreatorWelcomePage() {
 
           <div className="mt-6 flex items-center justify-between text-sm">
             {step > 0 ? (
-              <button onClick={() => setStep((prev) => prev - 1)} className="inline-flex items-center gap-1.5 text-[#6b6b6b] hover:text-[#1c1c1e]">
+              <button
+                type="button"
+                onClick={() => setStep((prev) => prev - 1)}
+                className="inline-flex items-center gap-1.5 text-muted hover:text-ink transition-colors"
+              >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 Back
               </button>
-            ) : <span />}
-            <button onClick={() => next(value)} className="inline-flex items-center gap-1.5 text-[#6b6b6b] hover:text-[#1c1c1e]">
+            ) : (
+              <span />
+            )}
+            <button
+              type="button"
+              onClick={() => next(value)}
+              className="inline-flex items-center gap-1.5 text-muted hover:text-ink transition-colors"
+            >
               Skip
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-
-          <style jsx>{`
-            @keyframes questionIn {
-              0% { opacity: 0; transform: translateY(10px); }
-              100% { opacity: 1; transform: translateY(0); }
-            }
-          `}</style>
-        </div>
+        </Card>
       </main>
     </div>
   )

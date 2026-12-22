@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
 export async function GET(request: NextRequest) {
-  const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin
+  const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim() || request.nextUrl.origin
   const canonicalOrigin = configuredOrigin.includes('edcorner.co.uk')
     ? 'https://ottougc.com'
     : configuredOrigin

@@ -1,7 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { and, asc, desc, eq, ilike, inArray, ne } from 'drizzle-orm'
+import {
+  creatorFunFacts,
+  creatorRateCards,
+  creatorSocials,
+  creatorTags,
+  creators,
+  db,
+  portfolioItems as portfolioItemsTable,
+} from '@/db'
+import { requireUser, UnauthorizedError } from '@/lib/session'
+import { deletePublicFile } from '@/lib/storage'
+import { isReservedHandle, normalizeHandleInput } from '@/lib/reserved-handles'
 import { getPublicCreatorPortfolioByHandle } from '@/lib/public-creator-portfolio'
-import { inferPortfolioCategory, normalizePortfolioCategory } from '@/lib/portfolio-media'
+import {
+  MAX_PORTFOLIO_VIDEOS,
+  detectPortfolioPlatform,
+  inferPortfolioCategory,
+  inferPortfolioThumbnail,
+  inferPortfolioType,
+  isVercelBlobUrl,
+  normalizePortfolioCategory,
+} from '@/lib/portfolio-media'
 
 export const runtime = 'nodejs'
 
@@ -20,9 +40,12 @@ type SocialInput = {
 }
 
 type RateCardInput = {
-  rateName: string
-  ratePrice: string
-  rateDesc: string
+  rateName?: string
+  ratePrice?: string
+  rateDesc?: string
+  rate_name?: string
+  rate_price?: string
+  rate_desc?: string
 }
 
 type FunFactInput = {
@@ -44,13 +67,7 @@ type PatchPayload = {
   socials?: SocialInput[]
   portfolioItems?: PortfolioInput[]
   rateCards?: RateCardInput[]
-  funFacts?: FunFactInput[]
-}
-
-function getEnv(name: string) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
+  funFacts?: Array<string | FunFactInput>
 }
 
 function normalizeTag(value: string) {
@@ -67,30 +84,9 @@ function cleanOptionalUrl(value: string | null | undefined) {
   return trimmed.length > 0 ? trimmed : null
 }
 
-function inferType(url: string) {
-  return /\.(jpg|jpeg|png|gif|webp|avif)(\?|$)/i.test(url) ? 'image' : 'video'
-}
-
-function inferThumbnail(url: string, platform: string) {
-  if (platform === 'youtube') {
-    const youtubeMatch = url.match(/(?:v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/)
-    if (youtubeMatch?.[1]) return `https://img.youtube.com/vi/${youtubeMatch[1]}/hqdefault.jpg`
-  }
-
-  if (inferType(url) === 'image') return url
-  return null
-}
-
-function detectPortfolioPlatform(url: string, requestedPlatform: string) {
-  const normalizedUrl = url.toLowerCase()
-  if (normalizedUrl.includes('tiktok.com')) return 'tiktok'
-  if (normalizedUrl.includes('instagram.com')) return 'instagram'
-  if (normalizedUrl.includes('youtube.com') || normalizedUrl.includes('youtu.be')) return 'youtube'
-  return requestedPlatform
-}
-
 function parseCreatorMeta(tags: Array<{ tag: string }>) {
-  const read = (prefix: string) => tags.find((t) => t.tag.startsWith(prefix))?.tag.replace(prefix, '').trim() || ''
+  const read = (prefix: string) =>
+    tags.find((t) => t.tag.startsWith(prefix))?.tag.slice(prefix.length).trim() || ''
   return {
     handle: read('handle:'),
     mainPlatform: read('main_platform:'),
@@ -100,96 +96,154 @@ function parseCreatorMeta(tags: Array<{ tag: string }>) {
     backgroundStyle: read('background:') || 'plain',
     nicheTags: tags
       .filter((t) => t.tag.startsWith('niche:'))
-      .map((t) => t.tag.replace('niche:', '').trim())
+      .map((t) => t.tag.slice('niche:'.length).trim())
       .filter(Boolean),
   }
 }
 
-async function getAuthUserIdFromToken(token: string) {
-  const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-  const anonKey = getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
-  const authClient = createClient(url, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-
-  const { data, error } = await authClient.auth.getUser(token)
-  if (error || !data.user) return null
-  return data.user.id
-}
-
-export async function GET(_request: NextRequest, context: RouteContext) {
+export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params
-    const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-    const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-    const admin = createClient(url, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
 
-    const { data, error } = await admin
-      .from('creators')
-      .select('id, user_id, display_name, bio, avatar_url, booking_url, creator_socials(platform, url), creator_tags(tag), portfolio_items(id, url, type, platform, caption, category, thumbnail_url, created_at, sort_order)')
-      .eq('id', id)
-      .single()
+    let creatorRow: typeof creators.$inferSelect | undefined
 
-    if (error || !data) {
+    if (id === 'me') {
+      const sessionUser = await requireUser(request.headers)
+      const [found] = await db
+        .select()
+        .from(creators)
+        .where(eq(creators.userId, sessionUser.id))
+        .limit(1)
+      creatorRow = found
+    } else {
+      const [found] = await db
+        .select()
+        .from(creators)
+        .where(eq(creators.id, id))
+        .limit(1)
+      creatorRow = found
+    }
+
+    if (!creatorRow) {
       return NextResponse.json({ error: 'Creator not found' }, { status: 404 })
     }
 
-    const tags = (data.creator_tags || []) as Array<{ tag: string }>
-    const meta = parseCreatorMeta(tags)
+    const [tagsRows, socialsRows, portfolioRows, rateCardsRows, funFactsRows] =
+      await Promise.all([
+        db
+          .select({ tag: creatorTags.tag })
+          .from(creatorTags)
+          .where(eq(creatorTags.creatorId, creatorRow.id)),
+        db
+          .select({ platform: creatorSocials.platform, url: creatorSocials.url })
+          .from(creatorSocials)
+          .where(eq(creatorSocials.creatorId, creatorRow.id)),
+        db
+          .select({
+            id: portfolioItemsTable.id,
+            url: portfolioItemsTable.url,
+            type: portfolioItemsTable.type,
+            platform: portfolioItemsTable.platform,
+            caption: portfolioItemsTable.caption,
+            category: portfolioItemsTable.category,
+            thumbnail_url: portfolioItemsTable.thumbnailUrl,
+            created_at: portfolioItemsTable.createdAt,
+            sort_order: portfolioItemsTable.sortOrder,
+            views: portfolioItemsTable.views,
+          })
+          .from(portfolioItemsTable)
+          .where(eq(portfolioItemsTable.creatorId, creatorRow.id))
+          .orderBy(asc(portfolioItemsTable.sortOrder), desc(portfolioItemsTable.createdAt)),
+        db
+          .select({
+            id: creatorRateCards.id,
+            rate_name: creatorRateCards.rateName,
+            rate_price: creatorRateCards.ratePrice,
+            rate_desc: creatorRateCards.rateDesc,
+            sort_order: creatorRateCards.sortOrder,
+          })
+          .from(creatorRateCards)
+          .where(eq(creatorRateCards.creatorId, creatorRow.id))
+          .orderBy(asc(creatorRateCards.sortOrder)),
+        db
+          .select({
+            id: creatorFunFacts.id,
+            fact: creatorFunFacts.fact,
+            sort_order: creatorFunFacts.sortOrder,
+          })
+          .from(creatorFunFacts)
+          .where(eq(creatorFunFacts.creatorId, creatorRow.id))
+          .orderBy(asc(creatorFunFacts.sortOrder)),
+      ])
 
-    const portfolioItems = ((data.portfolio_items || []) as Array<{
-      id: string
-      url: string
-      type: string
-      platform: string | null
-      caption: string | null
-      category: string | null
-      thumbnail_url: string | null
-      created_at: string
-      sort_order: number | null
-    }>).sort((a, b) => {
-      const aSort = a.sort_order ?? 9999
-      const bSort = b.sort_order ?? 9999
-      if (aSort !== bSort) return aSort - bSort
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-    })
+    const meta = parseCreatorMeta(tagsRows)
+    const resolvedHandle = creatorRow.handle || meta.handle
 
-    const { data: rateCards } = await admin
-      .from('creator_rate_cards')
-      .select('id, rate_name, rate_price, rate_desc, sort_order')
-      .eq('creator_id', id)
-      .order('sort_order', { ascending: true })
+    const portfolioItems = portfolioRows.map((item) => ({
+      ...item,
+      category: normalizePortfolioCategory(
+        item.category || inferPortfolioCategory({ caption: item.caption, platform: item.platform })
+      ),
+      created_at: item.created_at.toISOString(),
+    }))
 
-    const { data: funFacts } = await admin
-      .from('creator_fun_facts')
-      .select('id, fact, sort_order')
-      .eq('creator_id', id)
-      .order('sort_order', { ascending: true })
+    const rateCards = rateCardsRows.map((card) => ({
+      id: card.id,
+      rate_name: card.rate_name,
+      rate_price: card.rate_price,
+      rate_desc: card.rate_desc,
+      rateName: card.rate_name,
+      ratePrice: card.rate_price,
+      rateDesc: card.rate_desc,
+      sort_order: card.sort_order,
+    }))
 
-    const publicPortfolio = meta.handle ? await getPublicCreatorPortfolioByHandle(meta.handle) : null
+    let publicPortfolio = null
+    if (resolvedHandle) {
+      try {
+        publicPortfolio = await getPublicCreatorPortfolioByHandle(resolvedHandle)
+      } catch {
+        publicPortfolio = null
+      }
+    }
 
     return NextResponse.json({
-      id: data.id,
-      fullName: data.display_name || '',
-      handle: meta.handle,
-      bio: data.bio || '',
-      avatarUrl: data.avatar_url || null,
+      id: creatorRow.id,
+      userId: creatorRow.userId,
+      user_id: creatorRow.userId,
+      fullName: creatorRow.displayName || '',
+      display_name: creatorRow.displayName || '',
+      handle: resolvedHandle,
+      bio: creatorRow.bio || '',
+      avatarUrl: creatorRow.avatarUrl || null,
+      avatar_url: creatorRow.avatarUrl || null,
+      availability: creatorRow.availability || 'open',
       mainPlatform: meta.mainPlatform,
       followerRange: meta.followerRange,
       incomeRange: meta.incomeRange,
       nicheTags: meta.nicheTags,
       introVideoUrl: meta.introVideoUrl || '',
-      backgroundStyle: meta.backgroundStyle === 'grid' || meta.backgroundStyle === 'dots' ? meta.backgroundStyle : 'plain',
-      bookingUrl: data.booking_url || null,
-      socials: data.creator_socials || [],
+      backgroundStyle:
+        meta.backgroundStyle === 'grid' || meta.backgroundStyle === 'dots'
+          ? meta.backgroundStyle
+          : 'plain',
+      bookingUrl: creatorRow.bookingUrl || null,
+      booking_url: creatorRow.bookingUrl || null,
+      socials: socialsRows,
+      creator_socials: socialsRows,
+      creator_tags: tagsRows,
       portfolioItems,
-      rateCards: rateCards || [],
-      funFacts: funFacts || [],
+      portfolio_items: portfolioItems,
+      rateCards,
+      creator_rate_cards: rateCards,
+      funFacts: funFactsRows,
+      creator_fun_facts: funFactsRows,
       publicPortfolio,
     })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not fetch creator profile.'
     return NextResponse.json({ error: message }, { status: 500 })
   }
@@ -197,18 +251,26 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
 export async function PATCH(request: NextRequest, context: RouteContext) {
   try {
+    const sessionUser = await requireUser(request.headers)
     const { id } = await context.params
-    const authHeader = request.headers.get('authorization') || ''
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
 
-    if (!token) return NextResponse.json({ error: 'Missing auth token.' }, { status: 401 })
+    const [creator] = await db
+      .select({ id: creators.id, userId: creators.userId, avatarUrl: creators.avatarUrl })
+      .from(creators)
+      .where(id === 'me' ? eq(creators.userId, sessionUser.id) : eq(creators.id, id))
+      .limit(1)
 
-    const requesterId = await getAuthUserIdFromToken(token)
-    if (!requesterId) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 })
+    if (!creator) {
+      return NextResponse.json({ error: 'Creator not found.' }, { status: 404 })
+    }
+
+    if (creator.userId !== sessionUser.id) {
+      return NextResponse.json({ error: 'You can only update your own profile.' }, { status: 403 })
+    }
 
     const body = (await request.json()) as PatchPayload
     const fullName = cleanText(body.fullName || '')
-    const handle = cleanText(body.handle || '').replace(/^@+/, '')
+    const handle = normalizeHandleInput(body.handle || '')
     const bio = (body.bio || '').trim()
     const avatarUrl = cleanOptionalUrl(body.avatarUrl)
     const mainPlatform = normalizeTag(body.mainPlatform || '')
@@ -218,8 +280,11 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       ? body.nicheTags.map((tag) => cleanText(tag)).filter(Boolean).slice(0, 8)
       : []
     const introVideoUrl = cleanOptionalUrl(body.introVideoUrl)
-    const backgroundStyle = ['plain', 'grid', 'dots'].includes(String(body.backgroundStyle || '')) ? String(body.backgroundStyle) : 'plain'
+    const backgroundStyle = ['plain', 'grid', 'dots'].includes(String(body.backgroundStyle || ''))
+      ? String(body.backgroundStyle)
+      : 'plain'
     const bookingUrl = body.bookingUrl ? String(body.bookingUrl).trim() : null
+
     const socials = Array.isArray(body.socials)
       ? body.socials
           .map((social) => ({
@@ -228,6 +293,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
           }))
           .filter((social) => social.platform && social.url)
       : []
+
     const portfolioItems = Array.isArray(body.portfolioItems)
       ? body.portfolioItems
           .map((item) => {
@@ -239,68 +305,77 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
               url,
               platform,
               caption,
-              category: normalizePortfolioCategory(item.category || inferPortfolioCategory({ caption, platform })),
+              category: normalizePortfolioCategory(
+                item.category || inferPortfolioCategory({ caption, platform })
+              ),
             }
           })
           .filter((item) => item.url && item.platform)
-          .slice(0, 6)
+          .slice(0, MAX_PORTFOLIO_VIDEOS)
       : []
 
     if (!fullName || !handle || !bio || !mainPlatform) {
-      return NextResponse.json({ error: 'Full name, handle, bio, and main platform are required.' }, { status: 400 })
+      return NextResponse.json(
+        { error: 'Full name, handle, bio, and main platform are required.' },
+        { status: 400 }
+      )
     }
 
-    const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-    const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-    const admin = createClient(url, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
-
-    const { data: creator, error: creatorError } = await admin
-      .from('creators')
-      .select('id, user_id')
-      .eq('id', id)
-      .single()
-
-    if (creatorError || !creator) {
-      return NextResponse.json({ error: 'Creator not found.' }, { status: 404 })
+    if (isReservedHandle(handle)) {
+      return NextResponse.json(
+        { error: 'That handle is reserved. Try a different one.' },
+        { status: 409 }
+      )
     }
 
-    if (creator.user_id !== requesterId) {
-      return NextResponse.json({ error: 'You can only update your own profile.' }, { status: 403 })
+    const [takenCreator] = await db
+      .select({ id: creators.id })
+      .from(creators)
+      .where(and(ilike(creators.handle, handle), ne(creators.id, creator.id)))
+      .limit(1)
+
+    if (takenCreator) {
+      return NextResponse.json(
+        { error: 'That handle is already taken. Try a different one.' },
+        { status: 409 }
+      )
     }
 
-    const { error: updateError } = await admin
-      .from('creators')
-      .update({
-        display_name: fullName,
+    const previousAvatarUrl = creator.avatarUrl
+
+    await db
+      .update(creators)
+      .set({
+        displayName: fullName,
+        handle,
         bio,
-        avatar_url: avatarUrl,
+        avatarUrl,
+        bookingUrl,
+        ...(nicheTags[0] ? { niche: nicheTags[0] } : {}),
+        updatedAt: new Date(),
       })
-      .eq('id', id)
+      .where(eq(creators.id, creator.id))
 
-    if (updateError) {
-      return NextResponse.json({ error: updateError.message }, { status: 500 })
-    }
+    const existingTags = await db
+      .select({ id: creatorTags.id, tag: creatorTags.tag })
+      .from(creatorTags)
+      .where(eq(creatorTags.creatorId, creator.id))
 
-    const { data: existingTags } = await admin
-      .from('creator_tags')
-      .select('id, tag')
-      .eq('creator_id', id)
-
-    const managedTagPrefixes = ['handle:', 'main_platform:', 'followers:', 'income:', 'niche:', 'intro_video:', 'background:']
-    const managedIds = (existingTags || [])
-      .filter((t: { tag: string }) => managedTagPrefixes.some((prefix) => t.tag.startsWith(prefix)))
-      .map((t: { id: string }) => t.id)
+    const managedTagPrefixes = [
+      'handle:',
+      'main_platform:',
+      'followers:',
+      'income:',
+      'niche:',
+      'intro_video:',
+      'background:',
+    ]
+    const managedIds = existingTags
+      .filter((t) => managedTagPrefixes.some((prefix) => t.tag.startsWith(prefix)))
+      .map((t) => t.id)
 
     if (managedIds.length > 0) {
-      const { error: deleteTagsError } = await admin.from('creator_tags').delete().in('id', managedIds)
-      if (deleteTagsError) return NextResponse.json({ error: deleteTagsError.message }, { status: 500 })
-    }
-
-    {
-      const { error: bookingError } = await admin.from('creators').update({ booking_url: bookingUrl }).eq('id', id)
-      if (bookingError) return NextResponse.json({ error: bookingError.message }, { status: 500 })
+      await db.delete(creatorTags).where(inArray(creatorTags.id, managedIds))
     }
 
     const tagPayload = [
@@ -311,82 +386,82 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       ...(introVideoUrl ? [`intro_video:${introVideoUrl}`] : []),
       `background:${backgroundStyle}`,
       ...nicheTags.map((tag) => `niche:${tag}`),
-    ].map((tag) => ({ creator_id: id, tag }))
+    ].map((tag) => ({ creatorId: creator.id, tag }))
 
     if (tagPayload.length > 0) {
-      const { error: insertTagError } = await admin.from('creator_tags').insert(tagPayload)
-      if (insertTagError) return NextResponse.json({ error: insertTagError.message }, { status: 500 })
+      await db.insert(creatorTags).values(tagPayload)
     }
 
-    const { error: deleteSocialsError } = await admin.from('creator_socials').delete().eq('creator_id', id)
-    if (deleteSocialsError) return NextResponse.json({ error: deleteSocialsError.message }, { status: 500 })
-
-    if (socials.length > 0) {
-      const socialPayload = socials.map((social) => ({
-        creator_id: id,
-        platform: social.platform,
-        url: social.url,
-      }))
-
-      const { error: insertSocialsError } = await admin.from('creator_socials').insert(socialPayload)
-      if (insertSocialsError) return NextResponse.json({ error: insertSocialsError.message }, { status: 500 })
+    if (Array.isArray(body.socials)) {
+      await db.delete(creatorSocials).where(eq(creatorSocials.creatorId, creator.id))
+      if (socials.length > 0) {
+        await db.insert(creatorSocials).values(
+          socials.map((social) => ({
+            creatorId: creator.id,
+            platform: social.platform,
+            url: social.url,
+          }))
+        )
+      }
     }
 
-    const { error: deletePortfolioError } = await admin.from('portfolio_items').delete().eq('creator_id', id)
-    if (deletePortfolioError) return NextResponse.json({ error: deletePortfolioError.message }, { status: 500 })
-
+    await db.delete(portfolioItemsTable).where(eq(portfolioItemsTable.creatorId, creator.id))
     if (portfolioItems.length > 0) {
-      const portfolioPayload = portfolioItems.map((item, index) => ({
-        creator_id: id,
-        url: item.url,
-        platform: item.platform,
-        category: item.category || inferPortfolioCategory({ caption: item.caption, platform: item.platform }),
-        caption: item.caption || null,
-        type: inferType(item.url),
-        thumbnail_url: inferThumbnail(item.url, item.platform),
-        sort_order: index,
-      }))
-
-      const { error: insertPortfolioError } = await admin.from('portfolio_items').insert(portfolioPayload)
-      if (insertPortfolioError) return NextResponse.json({ error: 'Could not save portfolio videos right now. Please try again.' }, { status: 500 })
+      await db.insert(portfolioItemsTable).values(
+        portfolioItems.map((item, index) => ({
+          creatorId: creator.id,
+          url: item.url,
+          videoUrl: item.url,
+          platform: item.platform,
+          category:
+            item.category || inferPortfolioCategory({ caption: item.caption, platform: item.platform }),
+          caption: item.caption || null,
+          type: inferPortfolioType(item.url),
+          thumbnailUrl: inferPortfolioThumbnail(item.url, item.platform),
+          sortOrder: index,
+        }))
+      )
     }
 
     const rateCards = Array.isArray(body.rateCards) ? body.rateCards : []
-    if (rateCards.length > 0) {
-      await admin.from('creator_rate_cards').delete().eq('creator_id', id)
-      const { error: rateError } = await admin.from('creator_rate_cards').insert(
-        rateCards.map((card, i) => ({
-          creator_id: id,
-          rate_name: card.rateName.trim(),
-          rate_price: card.ratePrice.trim(),
-          rate_desc: card.rateDesc.trim(),
-          sort_order: i,
-        })),
-      )
-      if (rateError) return NextResponse.json({ error: rateError.message }, { status: 500 })
-    } else {
-      await admin.from('creator_rate_cards').delete().eq('creator_id', id)
+    await db.delete(creatorRateCards).where(eq(creatorRateCards.creatorId, creator.id))
+    const cleanedRateCards = rateCards
+      .map((card, i) => ({
+        creatorId: creator.id,
+        rateName: String(card.rateName ?? card.rate_name ?? '').trim(),
+        ratePrice: String(card.ratePrice ?? card.rate_price ?? '').trim(),
+        rateDesc: String(card.rateDesc ?? card.rate_desc ?? '').trim(),
+        sortOrder: i,
+      }))
+      .filter((row) => row.rateName || row.ratePrice || row.rateDesc)
+
+    if (cleanedRateCards.length > 0) {
+      await db.insert(creatorRateCards).values(cleanedRateCards)
     }
 
-    const funFacts = Array.isArray(body.funFacts) ? (body.funFacts as unknown[]) : []
-    if (funFacts.length > 0) {
-      await admin.from('creator_fun_facts').delete().eq('creator_id', id)
-      const { error: factError } = await admin.from('creator_fun_facts').insert(
-        funFacts
-          .map((f, i) => ({
-            creator_id: id,
-            fact: typeof f === 'string' ? f.trim() : String((f as FunFactInput)?.fact || '').trim(),
-            sort_order: i,
-          }))
-          .filter((row) => row.fact.length > 0),
-      )
-      if (factError) return NextResponse.json({ error: factError.message }, { status: 500 })
-    } else {
-      await admin.from('creator_fun_facts').delete().eq('creator_id', id)
+    const funFacts = Array.isArray(body.funFacts) ? body.funFacts : []
+    await db.delete(creatorFunFacts).where(eq(creatorFunFacts.creatorId, creator.id))
+    const cleanedFunFacts = funFacts
+      .map((f, i) => ({
+        creatorId: creator.id,
+        fact: typeof f === 'string' ? f.trim() : String(f?.fact || '').trim(),
+        sortOrder: i,
+      }))
+      .filter((row) => row.fact.length > 0)
+
+    if (cleanedFunFacts.length > 0) {
+      await db.insert(creatorFunFacts).values(cleanedFunFacts)
+    }
+
+    if (previousAvatarUrl && previousAvatarUrl !== avatarUrl && isVercelBlobUrl(previousAvatarUrl)) {
+      await deletePublicFile(previousAvatarUrl).catch(() => undefined)
     }
 
     return NextResponse.json({ ok: true })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not update creator profile.'
     return NextResponse.json({ error: message }, { status: 500 })
   }

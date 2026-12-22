@@ -1,20 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { eq } from 'drizzle-orm'
+import { creators, db } from '@/db'
+import { requireUser, UnauthorizedError } from '@/lib/session'
+import { uploadPublicFile } from '@/lib/storage'
 
 export const runtime = 'nodejs'
 
-const AVATAR_BUCKET = 'avatars'
 const MAX_FILE_SIZE = 5 * 1024 * 1024
-const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'])
+const ALLOWED_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+])
 
 type RouteContext = { params: Promise<{ id: string }> }
-
-function getEnv(name: string) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
 
 function extensionForFile(file: File) {
   const fromName = file.name.split('.').pop()?.trim().toLowerCase()
@@ -28,56 +30,10 @@ function extensionForFile(file: File) {
   return 'bin'
 }
 
-async function getAuthUserIdFromToken(token: string) {
-  const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-  const anonKey = getEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
-  const authClient = createClient(url, anonKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-
-  const { data, error } = await authClient.auth.getUser(token)
-  if (error || !data.user) return null
-  return data.user.id
-}
-
-type StorageAdminClient = {
-  storage: {
-    listBuckets: () => Promise<{ data: Array<{ name?: string; id?: string }> | null; error: { message: string } | null }>
-    createBucket: (
-      id: string,
-      options: { public: boolean; fileSizeLimit: number; allowedMimeTypes: string[] }
-    ) => Promise<{ error: { message: string } | null }>
-  }
-}
-
-async function ensureAvatarBucket(admin: StorageAdminClient) {
-  const { data: buckets, error: listError } = await admin.storage.listBuckets()
-  if (listError) throw new Error(listError.message)
-
-  const existing = buckets?.find((bucket: { name?: string; id?: string }) => bucket.name === AVATAR_BUCKET || bucket.id === AVATAR_BUCKET)
-  if (existing) return
-
-  const { error: createError } = await admin.storage.createBucket(AVATAR_BUCKET, {
-    public: true,
-    fileSizeLimit: MAX_FILE_SIZE,
-    allowedMimeTypes: Array.from(ALLOWED_TYPES),
-  })
-
-  if (createError && !createError.message.toLowerCase().includes('already exists')) {
-    throw new Error(createError.message)
-  }
-}
-
 export async function POST(request: NextRequest, context: RouteContext) {
   try {
+    const sessionUser = await requireUser(request.headers)
     const { id } = await context.params
-    const authHeader = request.headers.get('authorization') || ''
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
-
-    if (!token) return NextResponse.json({ error: 'Missing auth token.' }, { status: 401 })
-
-    const requesterId = await getAuthUserIdFromToken(token)
-    if (!requesterId) return NextResponse.json({ error: 'Not authenticated.' }, { status: 401 })
 
     const formData = await request.formData()
     const fileValue = formData.get('file')
@@ -93,52 +49,40 @@ export async function POST(request: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: 'Profile photo must be 5MB or smaller.' }, { status: 400 })
     }
 
-    const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
-    const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY')
-    const admin = createClient(url, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
+    const [creator] = await db
+      .select({ id: creators.id, userId: creators.userId, avatarUrl: creators.avatarUrl })
+      .from(creators)
+      .where(id === 'me' ? eq(creators.userId, sessionUser.id) : eq(creators.id, id))
+      .limit(1)
 
-    const { data: creator, error: creatorError } = await admin
-      .from('creators')
-      .select('id, user_id, avatar_url')
-      .eq('id', id)
-      .single()
-
-    if (creatorError || !creator) {
+    if (!creator) {
       return NextResponse.json({ error: 'Creator not found.' }, { status: 404 })
     }
 
-    if (creator.user_id !== requesterId) {
+    if (creator.userId !== sessionUser.id) {
       return NextResponse.json({ error: 'You can only update your own profile.' }, { status: 403 })
     }
 
-    await ensureAvatarBucket(admin)
-
     const extension = extensionForFile(fileValue)
-    const filePath = `${creator.user_id}/${randomUUID()}.${extension}`
+    const pathname = `avatars/${creator.userId}/${randomUUID()}.${extension}`
 
-    const { error: uploadError } = await admin.storage
-      .from(AVATAR_BUCKET)
-      .upload(filePath, fileValue, {
-        contentType: fileValue.type,
-        upsert: false,
-        cacheControl: '3600',
-      })
-
-    if (uploadError) {
-      return NextResponse.json({ error: uploadError.message }, { status: 500 })
-    }
-
-    const { data: publicUrlData } = admin.storage.from(AVATAR_BUCKET).getPublicUrl(filePath)
-    const avatarUrl = publicUrlData.publicUrl
+    const uploaded = await uploadPublicFile({
+      pathname,
+      body: fileValue,
+      contentType: fileValue.type,
+      addRandomSuffix: false,
+      cacheControlMaxAge: 3600,
+    })
 
     return NextResponse.json({
       ok: true,
-      avatarUrl,
-      previousAvatarUrl: typeof creator.avatar_url === 'string' ? creator.avatar_url : null,
+      avatarUrl: uploaded.url,
+      previousAvatarUrl: typeof creator.avatarUrl === 'string' ? creator.avatarUrl : null,
     })
   } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
     const message = error instanceof Error ? error.message : 'Could not upload profile photo.'
     return NextResponse.json({ error: message }, { status: 500 })
   }

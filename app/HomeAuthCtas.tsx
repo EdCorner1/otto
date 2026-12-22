@@ -1,58 +1,51 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
-import { createClient } from '@/lib/supabase'
+import { ArrowRight } from 'lucide-react'
+import { useSession } from '@/lib/auth-client'
+import { Button } from '@/components/ui'
 
 export default function HomeAuthCtas() {
-  const [loading, setLoading] = useState(true)
-  const [isAuthed, setIsAuthed] = useState(false)
-  const supabase = createClient()
+  const { data: session, isPending } = useSession()
 
-  useEffect(() => {
-    let mounted = true
-
-    const load = async () => {
-      const { data } = await supabase.auth.getUser()
-      if (!mounted) return
-      setIsAuthed(!!data.user)
-      setLoading(false)
-    }
-
-    load()
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setIsAuthed(!!session?.user)
-      setLoading(false)
-    })
-
-    return () => {
-      mounted = false
-      sub.subscription.unsubscribe()
-    }
-  }, [supabase])
-
-  if (loading) {
+  if (isPending) {
     return (
-      <div className="flex items-center gap-5">
-        <span className="text-sm text-[#9a9a9a] hidden sm:inline">Checking session…</span>
+      <div className="flex items-center gap-2.5">
+        <div className="h-9 w-16 rounded-xl bg-border/60 animate-pulse hidden sm:block" />
+        <div className="h-9 w-28 rounded-xl bg-border/60 animate-pulse" />
       </div>
     )
   }
 
-  if (isAuthed) {
+  if (session?.user) {
     return (
-      <div className="flex items-center gap-5">
-        <Link href="/dashboard" className="btn-ghost text-sm px-4 py-2 hidden sm:inline-flex">Dashboard</Link>
-        <Link href="/jobs" className="btn-primary text-sm py-2 px-5">Find Work</Link>
+      <div className="flex items-center gap-2.5">
+        <Link href="/dashboard" className="hidden sm:inline-flex">
+          <Button variant="ghost" size="sm">
+            Dashboard
+          </Button>
+        </Link>
+        <Link href="/jobs">
+          <Button variant="primary" size="sm" rightIcon={<ArrowRight className="h-3.5 w-3.5" />}>
+            Open App
+          </Button>
+        </Link>
       </div>
     )
   }
 
   return (
-    <div className="flex items-center gap-5">
-      <Link href="/login" className="btn-ghost text-sm px-4 py-2 hidden sm:inline-flex">Sign in</Link>
-      <Link href="/signup" className="btn-primary text-sm py-2 px-5">Get Started</Link>
+    <div className="flex items-center gap-2.5">
+      <Link href="/login" className="hidden sm:inline-flex">
+        <Button variant="ghost" size="sm">
+          Sign in
+        </Button>
+      </Link>
+      <Link href="/signup">
+        <Button variant="primary" size="sm" rightIcon={<ArrowRight className="h-3.5 w-3.5" />}>
+          Get started
+        </Button>
+      </Link>
     </div>
   )
 }

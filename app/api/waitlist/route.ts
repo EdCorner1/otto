@@ -1,16 +1,11 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { db, hasDatabaseUrl, waitlist } from '@/db'
 
 export const runtime = 'nodejs'
 
 type Role = 'creator' | 'brand'
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
-const MATON_API_KEY = process.env.MATON_API_KEY || process.env.OPENCLAW_GATEWAY_TOKEN
-const RESEND_OTTO_CREATORS_AUDIENCE_ID = process.env.RESEND_OTTO_CREATORS_AUDIENCE_ID
-const RESEND_OTTO_BRANDS_AUDIENCE_ID = process.env.RESEND_OTTO_BRANDS_AUDIENCE_ID
-const RESEND_GATEWAY_BASE = 'https://gateway.maton.ai/resend'
+const RESEND_API_BASE = 'https://api.resend.com'
 
 function isValidRole(value: unknown): value is Role {
   return value === 'creator' || value === 'brand'
@@ -34,39 +29,42 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Enter a valid email address.' }, { status: 400 })
     }
 
-    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-      return NextResponse.json({ error: 'Waitlist is not configured yet.' }, { status: 500 })
+    if (!hasDatabaseUrl()) {
+      return NextResponse.json({ error: 'Waitlist database is not configured yet.' }, { status: 500 })
     }
 
-    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    await db
+      .insert(waitlist)
+      .values({ email, role })
+      .onConflictDoUpdate({
+        target: waitlist.email,
+        set: { role },
+      })
 
-    const { error } = await supabase
-      .from('waitlist')
-      .upsert([{ email, role }], { onConflict: 'email' })
-
-    if (error) {
-      return NextResponse.json({ error: 'Could not join the waitlist right now.' }, { status: 500 })
-    }
-
-    // Add to the correct Resend audience (creator vs brand)
+    // Sync to direct Resend audience API if configured (graceful no-op otherwise)
+    const resendApiKey = process.env.RESEND_API_KEY?.trim()
     const resendAudienceId =
-      role === 'creator' ? RESEND_OTTO_CREATORS_AUDIENCE_ID : RESEND_OTTO_BRANDS_AUDIENCE_ID
+      role === 'creator'
+        ? process.env.RESEND_OTTO_CREATORS_AUDIENCE_ID?.trim()
+        : process.env.RESEND_OTTO_BRANDS_AUDIENCE_ID?.trim()
 
-    if (MATON_API_KEY && resendAudienceId) {
+    if (resendApiKey && resendAudienceId) {
       try {
-        const resendRes = await fetch(`${RESEND_GATEWAY_BASE}/audiences/${resendAudienceId}/contacts`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${MATON_API_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            email,
-            unsubscribed: false,
-          }),
-        })
+        const resendRes = await fetch(
+          `${RESEND_API_BASE}/audiences/${encodeURIComponent(resendAudienceId)}/contacts`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${resendApiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              email,
+              unsubscribed: false,
+            }),
+          }
+        )
 
-        // Ignore duplicates/non-critical audience sync issues — Supabase is the source of truth
         if (!resendRes.ok && resendRes.status !== 409) {
           const errorBody = await resendRes.text().catch(() => '')
           console.error('Resend audience sync failed:', resendRes.status, errorBody)
@@ -76,10 +74,10 @@ export async function POST(req: Request) {
       }
     }
 
-    // Redirect URL is sent back so the client can navigate to the welcome page
     const redirectUrl = role === 'creator' ? '/creators/welcome' : '/brands/welcome'
     return NextResponse.json({ ok: true, redirectUrl })
-  } catch {
+  } catch (error) {
+    console.error('Waitlist signup error:', error)
     return NextResponse.json({ error: 'Could not join the waitlist right now.' }, { status: 500 })
   }
 }

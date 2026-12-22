@@ -10,6 +10,18 @@ const DIRECT_VIDEO_FILE_PATTERN = /\.(mp4|mov|webm|m4v|avi|mkv)(\?|#|$)/i
 export const PORTFOLIO_CATEGORIES = ['All', 'Travel', 'Tech & Apps', 'AI', 'Health & Fitness'] as const
 export type PortfolioCategory = (typeof PORTFOLIO_CATEGORIES)[number]
 
+export function isNeonMediaUrl(url: string): boolean {
+  if (!url) return false
+  const lower = url.toLowerCase()
+  return lower.startsWith('/api/media/') || lower.includes('/api/media/')
+}
+
+export function isVercelBlobUrl(url: string): boolean {
+  if (!url) return false
+  const lower = url.toLowerCase()
+  return lower.includes('blob.vercel-storage.com')
+}
+
 // Platform detection (url + optional platform hint for disambiguation)
 export function detectPortfolioPlatform(url: string, _platformHint?: string | null): string {
   if (!url) return DIRECT_VIDEO_PLATFORM
@@ -18,8 +30,16 @@ export function detectPortfolioPlatform(url: string, _platformHint?: string | nu
   if (lower.includes('tiktok.com')) return 'TikTok'
   if (lower.includes('instagram.com') || lower.includes('ig.me')) return 'Instagram'
   if (lower.includes('vimeo.com')) return 'Vimeo'
-  if (lower.includes('cloudflarestream.com') || lower.includes('playback.live-video.net') || lower.includes('videodelivery.net')) return 'Cloudflare'
-  if (lower.includes('supabase.co') || lower.includes('vcoeayvzuranirnxavwn.supabase.co')) return 'Direct'
+  if (
+    lower.includes('cloudflarestream.com') ||
+    lower.includes('playback.live-video.net') ||
+    lower.includes('videodelivery.net')
+  ) {
+    return 'Cloudflare'
+  }
+  if (isNeonMediaUrl(lower) || isVercelBlobUrl(lower) || lower.includes('supabase.co')) {
+    return 'Direct'
+  }
   return DIRECT_VIDEO_PLATFORM
 }
 
@@ -42,13 +62,17 @@ export function isYouTubeUrl(url: string): boolean {
 export function isCloudflareStreamUrl(url: string): boolean {
   if (!url) return false
   const lower = url.toLowerCase()
-  return lower.includes('cloudflarestream.com') || lower.includes('playback.live-video.net') || lower.includes('videodelivery.net')
+  return (
+    lower.includes('cloudflarestream.com') ||
+    lower.includes('playback.live-video.net') ||
+    lower.includes('videodelivery.net')
+  )
 }
 
 export function isManagedDirectVideoUrl(url: string): boolean {
   if (!url) return false
   const lower = url.toLowerCase()
-  return lower.includes('supabase.co') || lower.includes('vcoeayvzuranirnxavwn.supabase.co')
+  return isNeonMediaUrl(lower) || isVercelBlobUrl(lower) || lower.includes('supabase.co')
 }
 
 export function isDirectVideoFileUrl(url: string): boolean {
@@ -59,19 +83,42 @@ export function isDirectVideoFileUrl(url: string): boolean {
 export function isRealPortfolioVideoUrl(url: string): boolean {
   const trimmed = url.trim()
   if (!trimmed) return false
-  return isYouTubeUrl(trimmed) || isCloudflareStreamUrl(trimmed) || isManagedDirectVideoUrl(trimmed) || isDirectVideoFileUrl(trimmed)
+  return (
+    isYouTubeUrl(trimmed) ||
+    isCloudflareStreamUrl(trimmed) ||
+    isManagedDirectVideoUrl(trimmed) ||
+    isDirectVideoFileUrl(trimmed)
+  )
 }
 
 export function normalizePortfolioCategory(value?: string | null): PortfolioCategory {
   const normalized = (value || '').trim().toLowerCase()
   if (normalized === 'travel') return 'Travel'
-  if (normalized === 'tech & apps' || normalized === 'tech-and-apps' || normalized === 'tech/apps' || normalized === 'tech') return 'Tech & Apps'
+  if (
+    normalized === 'tech & apps' ||
+    normalized === 'tech-and-apps' ||
+    normalized === 'tech/apps' ||
+    normalized === 'tech'
+  ) {
+    return 'Tech & Apps'
+  }
   if (normalized === 'ai') return 'AI'
-  if (normalized === 'health and fitness' || normalized === 'health & fitness' || normalized === 'health-fitness' || normalized === 'fitness') return 'Health & Fitness'
+  if (
+    normalized === 'health and fitness' ||
+    normalized === 'health & fitness' ||
+    normalized === 'health-fitness' ||
+    normalized === 'fitness'
+  ) {
+    return 'Health & Fitness'
+  }
   return 'Tech & Apps'
 }
 
-export function inferPortfolioCategory(input: { caption?: string | null; platform?: string | null; category?: string | null }): PortfolioCategory {
+export function inferPortfolioCategory(input: {
+  caption?: string | null
+  platform?: string | null
+  category?: string | null
+}): PortfolioCategory {
   const explicit = normalizePortfolioCategory(input.category)
   if (input.category && input.category.trim()) return explicit
 
@@ -88,7 +135,7 @@ export function isDirectVideoUrl(url: string): boolean {
   return isRealPortfolioVideoUrl(url) && !isYouTubeUrl(url)
 }
 
-// Managed portfolio URL check (Supabase Storage or Cloudflare Stream)
+// Managed portfolio URL check (Vercel Blob, legacy direct storage, or Cloudflare Stream)
 export function isManagedPortfolioVideoUrl(url: string, _platformHint?: string | null): boolean {
   if (!url) return false
   return isManagedDirectVideoUrl(url) || isCloudflareStreamUrl(url)
@@ -97,6 +144,10 @@ export function isManagedPortfolioVideoUrl(url: string, _platformHint?: string |
 // Thumbnail inference — returns null (caller should fall back to placeholder)
 export function inferPortfolioThumbnail(videoUrl: string, _platformHint?: string | null): string | null {
   if (isManagedPortfolioVideoUrl(videoUrl)) return null
+  if (isYouTubeUrl(videoUrl)) {
+    const match = videoUrl.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|shorts\/)([a-zA-Z0-9_-]{11})/)
+    if (match?.[1]) return `https://img.youtube.com/vi/${match[1]}/hqdefault.jpg`
+  }
   return null
 }
 
@@ -116,10 +167,10 @@ export function isValidVideoMimeType(mime: string): boolean {
 // Format filename into a readable title
 export function formatVideoTitleFromFilename(filename: string): string {
   const name = filename.replace(/\.(mp4|mov|webm|m4v|avi|mkv)$/i, '')
-  return name.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+  return name.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
-// Extract the Supabase Storage public path from a full URL
+// Extract the legacy public storage path from a full URL
 export function extractSupabasePublicPath(url: string, _bucket?: string): string | null {
   const match = url.match(/portfolio-videos\/(.+)$/)
   return match ? match[1] : null
